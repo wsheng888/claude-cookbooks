@@ -1,0 +1,14 @@
+[
+  {
+    "student": "Student A",
+    "answer": "(a) The optimizer can load ticks into a register once and keep using that copy, because nothing in the main code changes it. Fix: volatile long ticks = 0;\n(b) ticks is 4 bytes but the CPU is 8-bit, so reading it takes several load instructions. If the encoder interrupt happens after some bytes are loaded, the rest come from the new value. When a carry crosses bytes, like 0x00FF to 0x0100, the result is way off.\n(c) cli(); long now = ticks; sei();   and the speed math comes after sei()."
+  },
+  {
+    "student": "Student B",
+    "answer": "(a) You need volatile, so it should be volatile long ticks. Without it the compiler might save the value in a register and not read memory again.\n(b) The interrupt happens while the main loop is running, so the value changes at a bad time and the speed comes out wrong.\n(c) I would disable interrupts at the start of loop_every_100ms and enable them again at the end of the function, after speed and last are updated."
+  },
+  {
+    "student": "Student C",
+    "answer": "(a) The interrupt is too slow. Use a faster clock.\n(b) The long variable overflows after a while, so the difference becomes a huge number.\n(c) volatile long now = ticks;"
+  }
+]

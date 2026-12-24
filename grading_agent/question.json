@@ -1,0 +1,14 @@
+{
+  "course": "ECEN4213 Embedded Computer Systems",
+  "title": "Reading an encoder counter that an interrupt updates",
+  "question": "A mobile robot uses an 8-bit microcontroller. Each pulse from the wheel encoder triggers encoder_isr(), and the main loop computes the wheel speed every 100 ms:\n\n    long ticks = 0;                 // 32-bit counter\n\n    void encoder_isr(void) { ticks++; }\n\n    void loop_every_100ms(void) {\n        static long last = 0;\n        long now = ticks;\n        speed = (now - last) * 10;  // ticks per second\n        last = now;\n    }\n\n(a) [3 points] With compiler optimization on, the main code may not see new values of ticks. Why, and what is the fix?\n(b) [4 points] Even after fixing (a), the speed is occasionally wildly wrong for one reading. Explain exactly how this happens on this microcontroller.\n(c) [3 points] Rewrite the line that reads ticks so that the problem in (b) cannot occur, and keep interrupts disabled for as short a time as possible.",
+  "reference_answer": "(a) The compiler does not know that ticks can change outside the normal program flow, so it may keep a copy in registers and reuse it. Declare it volatile: volatile long ticks = 0;\n(b) An 8-bit CPU needs several instructions to read a 32-bit variable, one byte at a time. If the interrupt fires between two of those byte reads, and the increment carries into another byte, now is made of some old bytes and some new bytes. For example, 0x000000FF becoming 0x00000100 can be read as 0x00000000 or 0x000001FF. Volatile does not make the read atomic.\n(c) Copy the counter with interrupts disabled, then compute with the copy: save the interrupt state; cli(); long now = ticks; restore the interrupt state. Using cli() and sei() around the copy is also accepted. The speed calculation stays outside the critical section.",
+  "rubric": [
+    {"id": "a1", "points": 2, "criterion": "Explains that the compiler may cache ticks in a register because it cannot see that the interrupt changes it."},
+    {"id": "a2", "points": 1, "criterion": "Declares ticks as volatile."},
+    {"id": "b1", "points": 2, "criterion": "States that an 8-bit CPU reads a 32-bit variable in several steps, so the read is not atomic."},
+    {"id": "b2", "points": 2, "criterion": "Explains that an interrupt in the middle of the read mixes old and new bytes."},
+    {"id": "c1", "points": 2, "criterion": "Protects the read of ticks by disabling interrupts, or by an equivalent correct method."},
+    {"id": "c2", "points": 1, "criterion": "Only the copy is inside the protected section, and interrupts are enabled or restored right after it."}
+  ]
+}
