@@ -14,6 +14,9 @@ Python adds up the points. The grades are drafts: the instructor makes the final
 - `question.json`: a practice question, reference answer and rubric
 - `answers.json`: three made-up student answers
 - `grade.py`: the agent
+- `app.py`, `page.html`: a web page for the agent
+- `analysis.py`: class statistics, standing and the written analysis
+- `INSTALL_MAC_MINI.md`: installation steps for a Mac mini (in Chinese)
 
 ## Run it
 
@@ -24,7 +27,7 @@ API use is billed separately from a Claude subscription.
 cd grading_agent
 python3 -m venv ~/grading-venv
 source ~/grading-venv/bin/activate
-pip install anthropic python-dotenv
+pip install -r requirements.txt
 echo "ANTHROPIC_API_KEY=your-key-here" > .env
 python grade.py
 ```
@@ -32,7 +35,33 @@ python grade.py
 The results are saved in `results/`: `grades.csv` has the points for each question and the total,
 and `reports/` has one file per student with the reasons and feedback.
 
-## Grade a whole exam
+## Use the web page
+
+```bash
+python app.py
+```
+
+Open http://127.0.0.1:8001 and keep the terminal window open.
+
+1. Fill in the semester, course and assignment name.
+2. Upload the **assignment** (optional), your **solution**, and the **folder of student work**: one
+   PDF or photo per student, or one subfolder per student. An unzipped Canvas download works too.
+3. Click **Draft the rubric**. Check the questions, reference answers and points, correct them, and save.
+4. Click **Grade the class**.
+
+The class report has the average, median, score charts, A to F bands, each student's standing, the results
+for every question and a written analysis. You can download the grades and student reports, or print
+it. **Class standing** shows every student across all assignments of a course. It needs the same
+student name or code each time, counts every assignment the same, and skips missing work.
+
+The page saves everything in `~/grading-data`, outside this repository. Delete a subfolder there to
+delete an assignment. Only this computer can open the page. To open it from your own devices, use
+`tailscale serve --bg --https=8443 8001`. There is no login, so never make it public.
+
+File names stay on this computer, but the pages themselves are sent to the Claude API, including
+any names written on them.
+
+## Grade a whole exam from the terminal
 
 Put all questions in one file, for example `private/exam.json`:
 
