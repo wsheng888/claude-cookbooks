@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review</title>
+<style>
+:root { --ink:#191919; --soft:#5f5f5f; --line:#dcdcdc; --bg:#f6f7f9; --blue:#1757ac }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+main { max-width:980px; margin:auto; padding:24px 16px 80px }
+h1 { font-size:26px; margin:0 0 4px } h2 { font-size:20px; margin:0 0 12px } h3 { font-size:16px; margin:20px 0 6px }
+section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; margin:0 0 16px }
+button,.pick { font:inherit; border:1px solid var(--blue); color:var(--blue); background:#fff; border-radius:7px; padding:8px 14px; cursor:pointer; display:inline-block; text-decoration:none; position:relative }
+button.main { background:var(--blue); color:#fff } button:disabled,.pick.off { opacity:.45; cursor:default } button.x { border:0; padding:2px 8px; color:var(--soft) } button.small { padding:3px 10px; font-size:14px }
+.pick:focus-within,button:focus-visible,a:focus-visible { outline:3px solid #84b9f3; outline-offset:2px }
+.pick input[type=file] { position:absolute; left:0; bottom:0; opacity:0; width:1px!important; height:1px; padding:0; border:0; overflow:hidden }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:14px; margin-bottom:14px }
+.card { border:1px solid var(--line); border-radius:8px; padding:14px; min-width:0 } .card p,.soft { color:var(--soft); font-size:14px; margin:4px 0 10px }
+ul.files { list-style:none; padding:0; margin:10px 0 0; font-size:14px } ul.files li { display:flex; justify-content:space-between; overflow-wrap:anywhere }
+input:not([type=checkbox]),textarea,select { font:inherit; width:100%; border:1px solid #b9b9b9; border-radius:6px; padding:7px 9px; background:#fff }
+textarea { min-height:44px; resize:vertical } label { font-size:14px; color:var(--soft) }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:end }
+.msg { padding:10px 14px; border-radius:8px; margin:12px 0 16px; background:#fdecec; border:1px solid #dc3c3d }
+.note { background:#fff6e2; border:1px solid #e5c273; border-radius:8px; padding:10px 14px; font-size:14px; margin:0 0 12px } .note ul { margin:4px 0; padding-left:20px }
+.rule { display:grid; grid-template-columns:110px 1fr 32px; gap:8px; margin:6px 0; align-items:start }
+.scroll { overflow-x:auto } table { border-collapse:collapse; width:100%; font-size:14px } th,td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top } td:first-child { width:1% }
+.tag { font-size:13px; white-space:nowrap; font-weight:600 } .met,.fixed { color:#006c10 } .partly { color:#8a4b00 } .missing,.open,.high { color:#b3261e } .unknown,.medium,.low { color:var(--soft) }
+.change { border-top:1px solid var(--line); padding:14px 0 } .change.done { opacity:.55 } .change p { margin:6px 0 }
+.pass { background:#f3f5f8; border-radius:6px; padding:8px 10px; font:14px/1.45 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 8px }
+.head { display:flex; gap:10px; align-items:baseline } .head input { width:18px; height:18px; flex:none; position:relative; top:3px }
+.reviewer { border-left:3px solid var(--blue); padding-left:14px; margin:18px 0 }
+@media print { .noprint { display:none!important } body { background:#fff } section { border:0; padding:0 } .change,tr { break-inside:avoid } }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const app = document.getElementById("app");
+let job = null, list = null, dirty = false, message = "", timer = null, uploading = "", seen = "";
+const STATUS = { met: "✓ Met", partly: "◐ Partly", missing: "✕ Missing", unknown: "? Check yourself", fixed: "✓ Fixed", open: "✕ Open" };
+
+// All text goes in as text, never as HTML, because it comes from documents and from the model.
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (["value", "disabled", "multiple", "checked", "open"].includes(k)) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+async function api(method, path, body) {
+  const r = await fetch("/api/jobs" + path, { method, headers: { "X-Review-Page": "1" }, body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body) });
+  const data = await r.json().catch(() => ({ error: "The program did not answer. Is it still running?" }));
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+const explain = e => e.message === "Failed to fetch" || e.message === "Load failed" ? "The program did not answer. Is it still running in the terminal?" : e.message;
+async function attempt(work) { message = ""; try { await work(); } catch (e) { message = explain(e); } render(); }
+async function load() {
+  clearTimeout(timer);
+  const [id, version] = location.hash.slice(1).split("/");
+  if (!id) { job = null; return; }
+  const next = await api("GET", `/${id}?version=${version || ""}`);
+  if (job?.id !== next.id) dirty = false;
+  job = next;
+  if (!dirty) list = structuredClone(job.checklist);
+  if (job.running.task) timer = setTimeout(poll, 2000);
+}
+async function poll() { try { await load(); message = ""; } catch (e) { message = explain(e); timer = setTimeout(poll, 5000); } render(); }
+const go = action => attempt(async () => { await api("POST", `/${job.id}/${action}`); if (location.hash.includes("/")) history.replaceState(null, "", "#" + job.id); await load(); });
+
+function picker(label, kind, accept) {
+  const off = !!(job.running.task || uploading);
+  return el("label", { class: "pick" + (off ? " off" : "") }, label, el("input", { type: "file", multiple: true, accept, disabled: off, onchange: e => {
+    const files = [...e.target.files];
+    attempt(async () => {
+      try { for (const f of files) { if (f.size > 100e6) throw new Error(`${f.name} is over 100 MB.`); uploading = `Uploading ${f.name}`; render(); await api("PUT", `/${job.id}/${kind}?name=${encodeURIComponent(f.name)}`, f); } }
+      finally { uploading = ""; await load(); }
+    }); } }));
+}
+const files = kind => el("ul", { class: "files" }, job.files[kind].map(n => el("li", {}, n, el("button", { class: "x", "aria-label": "Remove " + n, disabled: !!job.running.task, onclick: () => attempt(async () => { await api("DELETE", `/${job.id}/${kind}?name=${encodeURIComponent(n)}`); await load(); }) }, "✕"))));
+
+function home() {
+  const box = el("div", {}, "…"), kind = el("select", {}, ["Paper", "Proposal", "Thesis"].map(k => el("option", {}, k)));
+  const field = (label, placeholder) => { const i = el("input", { placeholder }); return [i, el("label", { style: "flex:1;min-width:210px" }, label, i)]; };
+  const [title, f1] = field("Title", "A short name for the draft"), [target, f2] = field("For", "For example: IROS 2027, NSF FRR, PhD thesis"), [author, f3] = field("Author (optional)", "For example: a student");
+  api("GET", "").then(js => box.replaceChildren(js.length ? el("ul", {}, js.map(j => el("li", {}, el("a", { href: "#" + j.id }, j.title), ` (${j.kind}, ${j.target}${j.author ? ", " + j.author : ""})`))) : el("p", { class: "soft" }, "Nothing yet."))).catch(e => box.replaceChildren(explain(e)));
+  return [el("h1", { style: "margin-bottom:16px" }, "Review a draft"),
+    el("section", {}, el("h2", {}, "New document"), el("form", { class: "row", onsubmit: e => { e.preventDefault(); attempt(async () => { const r = await api("POST", "", { kind: kind.value, title: title.value, target: target.value, author: author.value }); location.hash = r.id; }); } },
+      el("label", { style: "width:130px" }, "Type", kind), f1, f2, f3, el("button", { class: "main" }, "Start"))),
+    el("section", {}, el("h2", {}, "Documents"), box)];
+}
+function requirements() {
+  const off = !!job.running.task, n = job.files.requirements.length, url = el("input", { type: "url", placeholder: "https://", "aria-label": "Web address", disabled: off });
+  const s = el("section", { class: "noprint" }, el("h2", {}, "1. Requirements"), el("div", { class: "cards" },
+    el("div", { class: "card" }, el("b", {}, "Call and rules"), el("p", {}, "The call for papers, author guide, review form or solicitation. Give the web address, or upload a PDF."),
+      el("form", { class: "row", style: "margin-bottom:10px", onsubmit: e => { e.preventDefault(); const v = url.value; attempt(async () => { uploading = "Opening the web page"; render(); try { await api("POST", `/${job.id}/address`, { url: v }); } finally { uploading = ""; await load(); } }); } }, el("div", { style: "flex:1;min-width:150px" }, url), el("button", { disabled: off }, "Add")),
+      picker("Upload PDF", "requirements", ".pdf,.txt,.md"), files("requirements")),
+    el("div", { class: "card" }, el("b", {}, "Accepted examples (optional)"), el("p", {}, "Two or three papers or proposals that were accepted. The simulated reviewers compare the level."), picker("Upload examples", "examples", ".pdf"), files("examples"))));
+  if (job.running.task === "collect") { s.append(el("p", { role: "status" }, "Reading the requirements. This can take a few minutes."), el("progress")); return s; }
+  s.append(el("button", { class: list ? "" : "main", disabled: off || !n, onclick: () => (!list || confirm("Make the checklist again? This replaces the one below.")) && (dirty = false, go("collect")) }, list ? "Make the checklist again" : "Make the checklist"));
+  if (!list) return s;
+  const touch = (o, k) => e => { o[k] = e.target.value; dirty = true; save.disabled = off; };
+  const save = el("button", { disabled: off || !dirty, onclick: () => attempt(async () => { await api("PUT", `/${job.id}/checklist`, list); dirty = false; await load(); }) }, "Save checklist");
+  const add = () => { const top = Math.max(0, ...list.requirements.map(r => +(/^R(\d+)$/.exec(r.id)?.[1] || 0))); list.requirements.push({ id: "R" + (top + 1), group: "Content", requirement: "", level: "must", source: "Added by hand" }); dirty = true; render(); };
+  s.append(el("p", {}, list.deadline ? el("b", {}, "Deadline: " + list.deadline) : null));
+  if (list.notes.length) s.append(el("div", { class: "note" }, el("b", {}, "Please check"), el("ul", {}, list.notes.map(t => el("li", {}, t)))));
+  s.append(el("details", { open: dirty || !job.versions.length }, el("summary", {}, `Checklist (${list.requirements.length} requirements)`),
+    ["Content", "Format", "Submission"].map(g => { const rs = list.requirements.filter(r => r.group === g); return rs.length ? [el("h3", {}, g), rs.map(r => el("div", { class: "rule" },
+      (() => { const c = el("select", { "aria-label": "Level", disabled: off, onchange: touch(r, "level") }, el("option", {}, "must"), el("option", {}, "should")); c.value = r.level; return c; })(),
+      el("div", {}, el("textarea", { value: r.requirement, "aria-label": r.id, disabled: off, oninput: touch(r, "requirement") }), el("span", { class: "soft" }, `${r.id}, ${r.source}`)),
+      el("button", { class: "x", "aria-label": "Remove " + r.id, disabled: off, onclick: () => { list.requirements = list.requirements.filter(x => x !== r); dirty = true; render(); } }, "✕")))] : null; }),
+    el("div", { class: "row", style: "margin-top:12px" }, el("button", { disabled: off, onclick: add }, "Add requirement"), save)));
+  return s;
+}
+function draft() {
+  const r = job.running, s = el("section", { class: "noprint" }, el("h2", {}, "2. Draft"));
+  if (r.task === "review") {
+    s.append(el("p", { role: "status" }, `Reviewing the draft. ${r.done?.length || 0} of ${r.todo?.length || "…"} steps finished.`), el("progress", r.todo ? { max: r.todo.length, value: r.done.length } : {}), el("p", { class: "soft" }, "This can take several minutes. You can close this page. Keep the terminal window open."));
+    return s;
+  }
+  const ready = job.files.draft.length && !r.task && !dirty && !uploading;
+  s.append(el("p", { class: "soft" }, "Best: the Overleaf source zip and the PDF together. The zip gives exact wording, the PDF gives pages and figures. Word files, or a PDF alone, work too."),
+    picker(job.versions.length ? "Upload the next version" : "Upload draft", "draft", ".zip,.tex,.docx,.pdf"), files("draft"), el("p"),
+    el("button", { class: "main", disabled: !ready, onclick: () => (list || confirm("There is no checklist yet, so the requirements will not be checked. Review anyway?")) && go("review") }, `Review version ${(job.versions[0]?.number || 0) + 1}`));
+  if (dirty) s.append(el("p", { class: "soft" }, "Save the checklist first."));
+  if (job.shown?.missing.length && !r.task) s.append(el("div", { class: "note", style: "margin-top:14px" }, `Version ${job.shown.number}: part of the review is missing. `, el("button", { class: "small", disabled: dirty, onclick: () => go("finish") }, "Finish the review")));
+  return s;
+}
+function copy(text) { const b = el("button", { class: "small noprint", onclick: async () => { try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select it and copy"; } setTimeout(() => b.textContent = "Copy", 1500); } }, "Copy"); return b; }
+function results() {
+  const v = job.shown, r = v.review, out = [], tag = (k, t) => el("span", { class: "tag " + k }, t || STATUS[k]);
+  const head = el("section", {}, el("h2", {}, `Review of version ${v.number}`), el("p", { class: "soft" }, `${v.info.date}. Read: ${v.info.used.join(", ")}`));
+  if (job.versions.length > 1) head.append(el("p", { class: "noprint" }, "Versions: ", job.versions.map(x => [x.number === v.number ? el("b", {}, x.number) : el("a", { href: `#${job.id}/${x.number}` }, x.number), " "])));
+  if (v.info.skipped.length) head.append(el("div", { class: "note" }, `Not read, because the main LaTeX file does not use them: ${v.info.skipped.join(", ")}`));
+  if (r.changes) head.append(el("p", {}, r.changes.summary), r.changes.strengths.length ? el("div", {}, el("b", {}, "Keep"), el("ul", {}, r.changes.strengths.map(t => el("li", {}, t)))) : "");
+  if (r.checks) { const c = k => r.checks.filter(x => x.status === k).length; head.append(el("p", {}, `Requirements: ${c("met")} met, ${c("partly")} partly, ${c("missing")} missing, ${c("unknown")} to check yourself.`)); }
+  head.append(el("div", { class: "row noprint" }, el("a", { class: "pick", href: `/api/jobs/${job.id}/revisions.md?version=${v.number}` }, "Download checklist"), el("button", { onclick: () => print() }, "Print or save as PDF")));
+  if (r.cost) head.append(el("p", { class: "soft noprint" }, `Estimated cost of this review: $${r.cost.toFixed(2)}`));
+  out.push(head);
+  if (r.progress?.length) { const c = k => r.progress.filter(x => x.status === k).length;
+    out.push(el("section", {}, el("h2", {}, "Since the last version"), el("p", {}, `${c("fixed")} fixed, ${c("partly")} partly, ${c("open")} still open.`), el("div", { class: "scroll" }, el("table", {}, r.progress.toSorted((a, b) => ["open", "partly", "fixed"].indexOf(a.status) - ["open", "partly", "fixed"].indexOf(b.status)).map(p => el("tr", {}, el("td", {}, tag(p.status)), el("td", {}, p.title, el("div", { class: "soft" }, p.explanation)))))))); }
+  if (r.changes) {
+    const left = el("p", { class: "soft" }), count = () => left.textContent = `${v.done.length} of ${r.changes.changes.length} done. You make every change yourself.`; count();
+    out.push(el("section", {}, el("h2", {}, "Changes"), left, r.changes.changes.map(c => {
+      const div = el("div", { class: "change" + (v.done.includes(c.id) ? " done" : "") });
+      div.append(el("div", { class: "head" }, el("input", { type: "checkbox", checked: v.done.includes(c.id), "aria-label": `${c.id} done`, onchange: async e => { v.done = e.target.checked ? [...v.done, c.id] : v.done.filter(x => x !== c.id); div.classList.toggle("done", e.target.checked); count(); try { await api("PUT", `/${job.id}/done`, { version: v.number, done: v.done }); } catch (x) { message = explain(x); render(); } } }), el("b", {}, c.title), tag(c.importance, c.importance)),
+        el("p", { class: "soft" }, c.where), el("p", {}, c.problem), c.advice ? el("p", {}, c.advice) : "");
+      if (c.find) div.append(el("div", { class: "row", style: "align-items:center" }, el("b", {}, "Find"), copy(c.find), c.exact ? "" : el("span", { class: "tag partly" }, "⚠ Not an exact match. Look for similar wording.")), el("div", { class: "pass" }, c.find), el("div", { class: "row", style: "align-items:center" }, el("b", {}, "Replace with"), copy(c.replace)), el("div", { class: "pass" }, c.replace || "(delete this passage)"));
+      return div; })));
+  }
+  if (r.checks) out.push(el("section", {}, el("h2", {}, "Requirements"), el("div", { class: "scroll" }, el("table", {}, ["missing", "partly", "unknown", "met"].flatMap(k => r.checks.filter(c => c.status === k)).map(c => el("tr", {}, el("td", {}, tag(c.status)), el("td", {}, `${c.requirement} (${c.level})`, el("div", { class: "soft" }, [c.where, c.explanation].filter(Boolean).join(": ")))))))));
+  const people = [1, 2, 3].map(n => [n, r["reviewer" + n]]).filter(([, p]) => p);
+  if (people.length) out.push(el("section", {}, el("h2", {}, "Simulated reviewers"), el("p", { class: "soft" }, "These are written by Claude to help you prepare. They do not predict the real decision, and they cannot check the literature."),
+    people.map(([n, p]) => el("div", { class: "reviewer" }, el("b", {}, `Reviewer ${n}: ${p.recommendation}`), el("p", { class: "soft" }, p.role), el("p", {}, p.summary), [["Strengths", p.strengths], ["Weaknesses", p.weaknesses], ["Questions", p.questions]].map(([t, xs]) => xs.length ? [el("b", {}, t), el("ul", {}, xs.map(x => el("li", {}, x)))] : null)))));
+  return out;
+}
+function render() {
+  const now = JSON.stringify([job, message, uploading]);
+  if (now === seen && job?.running.task) return; // nothing changed, so keep open sections open
+  seen = now;
+  const y = scrollY, note = message || job?.running.error, box = note ? el("div", { class: "msg", role: "alert" }, note) : null;
+  app.replaceChildren(...(job ? [el("p", { class: "noprint" }, el("a", { href: "#" }, "← All documents")), el("h1", {}, job.title), el("p", { class: "soft" }, [job.kind, job.target, job.author].filter(Boolean).join(", ")), box, uploading ? el("p", { role: "status" }, uploading) : null, requirements(), draft(), ...(job.shown && Object.keys(job.shown.review).length ? results() : []),
+    el("p", { class: "noprint" }, el("button", { class: "small", disabled: !!job.running.task, onclick: () => confirm("Delete this document with all versions and reviews from this computer?") && attempt(async () => { await api("POST", `/${job.id}/remove`); dirty = false; location.hash = ""; }) }, "Delete this document"))] : [box, ...home()]).filter(Boolean));
+  document.title = job ? job.title : "Review"; scrollTo(0, y);
+}
+addEventListener("hashchange", () => attempt(async () => { await load(); }));
+addEventListener("beforeunload", e => { if (dirty || uploading) e.preventDefault(); });
+attempt(load);
+</script>
+</body>
+</html>

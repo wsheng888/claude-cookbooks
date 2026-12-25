@@ -62,6 +62,8 @@ Tailscale 的规则不用改：还是 MacBook 能连 Mac mini，Mac mini 连不�
 
 成功的标志：下面出现 Class report，有平均分、曲线、每道题的情况和分析。
 
+要改分，在 Students 表里点那个学生的 Report，改好分数点 Save，总分和排名会跟着重算。标着 Check by hand 的，是它没把握的，要自己看一下。
+
 ## 学生作业怎么放
 
 - 全部放在一个文件夹里，每个学生一个 PDF 或一张照片。一个学生有几个文件，就给他建一个子文件夹。

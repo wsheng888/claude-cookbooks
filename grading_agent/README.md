@@ -50,7 +50,8 @@ Open http://127.0.0.1:8001 and keep the terminal window open.
 4. Click **Grade the class**.
 
 The class report has the average, median, score charts, A to F bands, each student's standing, the results
-for every question and a written analysis. You can download the grades and student reports, or print
+for every question and a written analysis. Click **Report** next to a student to read the reasons and
+change a score. Everything is counted again, and answers the program was unsure about are marked. You can download the grades and student reports, or print
 it. **Class standing** shows every student across all assignments of a course. It needs the same
 student name or code each time, counts every assignment the same, and skips missing work.
 

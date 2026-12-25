@@ -48,7 +48,7 @@ dialog { width:min(800px,94vw); border:1px solid var(--line); border-radius:10px
 <body>
 <main id="app"></main>
 <div id="tip"></div>
-<dialog id="report"><div class="row"><button onclick="this.closest('dialog').close()">Close</button></div><pre></pre></dialog>
+<dialog id="report"><div class="row"><button onclick="this.closest('dialog').close()">Close</button></div><div id="scores"></div><pre></pre></dialog>
 <script>
 "use strict";
 const app = document.getElementById("app"), tip = document.getElementById("tip");
@@ -258,7 +258,19 @@ function perQuestion(st) {
 }
 async function showReport(s) {
   const d = document.getElementById("report"), r = await fetch(`/api/jobs/${job.id}/report?name=${encodeURIComponent(s.report)}`);
-  d.querySelector("pre").textContent = await r.text(); d.showModal();
+  d.querySelector("pre").textContent = await r.text();
+  const err = el("p", { role: "alert", style: "color:#b3261e;margin:6px 0" }), off = !!job.running.task;
+  const save = (q, input) => async () => {
+    try {
+      await api("PUT", `/${job.id}/score`, { student: s.student, question: q.id, score: input.value === "" ? null : Number(input.value) });
+      await load(); render(); await showReport(job.students.find(x => x.student === s.student));
+    } catch (e) { err.textContent = e.message; }
+  };
+  document.getElementById("scores").replaceChildren(el("p", { class: "soft" }, off ? "Wait until the current step is finished to change scores." : "Change a score here, or save it as it is to mark it as checked."), el("div", { class: "row" }, job.stats.questions.map(q => {
+    const i = el("input", { type: "number", min: 0, max: q.points, step: 0.5, disabled: off, value: s.states[q.id] === "graded" ? s.scores[q.id] : "", style: "width:80px" });
+    return el("form", { class: "row", style: "gap:6px", onsubmit: e => { e.preventDefault(); save(q, i)(); } }, el("label", {}, `${q.id} (of ${fmt(q.points)}) `, i), el("button", { disabled: off }, "Save"), s.checks?.includes(q.id) ? el("span", { style: "color:var(--warn)" }, "⚠ check") : null);
+  })), err);
+  if (!d.open) d.showModal();
 }
 const bandTable = b => el("div", { class: "tiles", style: "margin-top:10px" }, Object.entries(b).map(([k, n]) => el("div", { class: "tile" }, el("b", {}, n), el("span", {}, { A: "A (90 and up)", B: "B (80 to 90)", C: "C (70 to 80)", D: "D (60 to 70)", F: "F (below 60)" }[k]))));
 function trend(r, student) {

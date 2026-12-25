@@ -200,6 +200,37 @@ def check_exam(data) -> dict:
     return exam.model_dump()
 
 
+def set_score(folder: Path, student: str, question: str, score) -> None:
+    """Save a score that the instructor decided. The draft score stays in the report."""
+    results = folder / "results"
+    questions = read_json(folder / "exam.json")["questions"]
+    details = read_json(results / "details.json", [])
+    entry = next((s for s in details if s["student"] == student), None)
+    if not entry or question not in entry["questions"]:
+        raise Problem("Student or question not found.", 404)
+    top = grade.max_points(next(q for q in questions if q["id"] == question))
+    valid = isinstance(score, int | float) and not isinstance(score, bool)
+    if not valid or not 0 <= score <= top:
+        raise Problem(f"{question}: the score must be between 0 and {top:g}.")
+    answer = entry["questions"][question]
+    answer.setdefault("draft", answer["score"] if answer["state"] == "graded" else None)
+    answer.update(score=score, state="graded", check=False)
+    grade.write_table(results, questions, details)
+
+    path = results / "reports" / grade.report_files(details)[details.index(entry)]
+    text = path.read_text(encoding="utf-8")
+    draft = "no score" if answer["draft"] is None else f"{answer['draft']:g}"
+    heading = f"## {question}: {score:g}/{top:g} (set by the instructor, the draft was {draft})"
+    text = re.sub(rf"^## {re.escape(question)}: .*$", lambda m: heading, text, count=1, flags=re.M)
+    total = sum(a["score"] for a in entry["questions"].values())
+    maximum = sum(grade.max_points(q) for q in questions)
+    text = re.sub(r"^# .*$", lambda m: f"# {student}: {total:g}/{maximum:g}", text, count=1)
+    status = grade.check_status(entry)
+    new = "" if status == "ok" else f"**{status}**\n\n"
+    text = re.sub(r"^\*\*CHECK BY HAND.*\*\*\n\n", lambda m: new, text, count=1, flags=re.M)
+    path.write_text(text, encoding="utf-8")
+
+
 def write_analysis(folder: Path, client) -> None:
     exam = read_json(folder / "exam.json")
     details = read_json(folder / "results" / "details.json")
@@ -267,7 +298,8 @@ def job_state(job: str) -> dict:
                 "total": sum(a["score"] for a in s["questions"].values()),
                 "rank": None if (t := total_score(s)) is None else rank(t, totals),
                 "band": None if t is None else band(100 * t / maximum),
-                "check": "**CHECK BY HAND" in (results / "reports" / f).read_text("utf-8"),
+                "check": any(a["check"] for a in s["questions"].values()),
+                "checks": [k for k, a in s["questions"].items() if a["check"]],
                 "report": f,
             }
             for s, f in zip(details, files, strict=True)
@@ -393,6 +425,10 @@ class Handler(BaseHTTPRequestHandler):
             if not (folder / "exam.json").exists():
                 raise Problem("Prepare the rubric first.")
             start(job, "grade", lambda state: grade_class(folder, state))
+        elif action == "score" and method == "PUT":
+            data = json.loads(self.body(10_000))
+            with lock:
+                set_score(folder, data.get("student"), data.get("question"), data.get("score"))
         elif action == "analysis" and method == "POST":
             if not (folder / "results" / "details.json").exists():
                 raise Problem("Grade the class first.")

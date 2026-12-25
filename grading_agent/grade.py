@@ -279,6 +279,7 @@ def grade_student(client, questions: list[dict], entry: dict, show_answers: bool
         details[q["id"]] = {
             "state": state,
             "score": score if grade else 0,
+            "check": bool(note),
             "items": [i.model_dump() for i in grade.items] if grade else [],
         }
         shown = f"{score:g}/{max_points(q):g}" if grade else "not graded, counted as 0 for now"
@@ -322,12 +323,32 @@ def table_header(questions: list[dict]) -> list[str]:
     return ["student", *columns, f"total ({maximum:g})", "status"]
 
 
+def check_status(detail: dict) -> str:
+    check = [key for key, a in detail["questions"].items() if a["check"]]
+    return f"CHECK BY HAND: {', '.join(check)}" if check else "ok"
+
+
+def write_table(out: Path, questions: list[dict], details: list[dict]) -> None:
+    """Save the scores and the table made from them."""
+    (out / "details.json").write_text(
+        json.dumps(details, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    with open(out / "grades.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(table_header(questions))
+        for d in details:
+            answers = [d["questions"][q["id"]] for q in questions]
+            scores = [a["score"] if a["state"] == "graded" else "" for a in answers]
+            total = sum(a["score"] for a in answers)
+            writer.writerow([d["student"], *scores, total, check_status(d)])
+
+
 def grade_all(client, questions: list[dict], entries: list[dict], out: Path, scans=None):
     """Grade every student, saving as it goes. Yields each finished row of the table."""
     files = report_files(entries)
     reports = out / "reports"
     reports.mkdir(parents=True, exist_ok=True)
-    rows, details = [], []
+    details = []
     for n, entry in enumerate(entries):
         if scans:
             print(f"Reading {entry['student']}")
@@ -337,17 +358,10 @@ def grade_all(client, questions: list[dict], entries: list[dict], out: Path, sca
                 json.dumps(entries[: n + 1], indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
             )
         row, report, detail = grade_student(client, questions, entry, bool(scans))
-        rows.append(row)
         details.append(detail)
         # Save after every student, so an interrupted run keeps the finished ones.
         (reports / files[n]).write_text("\n".join(report) + "\n", encoding="utf-8")
-        (out / "details.json").write_text(
-            json.dumps(details, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
-        with open(out / "grades.csv", "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(table_header(questions))
-            writer.writerows(rows)
+        write_table(out, questions, details)
         yield row
 
 
