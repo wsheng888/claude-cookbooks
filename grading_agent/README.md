@@ -1,6 +1,6 @@
 # Grading agent (ECEN4213 practice example)
 
-Grades short answers against a rubric. It is based on the
+Grades one question or a whole exam against a rubric, from text or scanned paper. It is based on the
 [evaluator-optimizer pattern](../patterns/agents/evaluator_optimizer.ipynb).
 
 1. The **grader** scores each rubric item and quotes the student's words as evidence.
@@ -11,7 +11,7 @@ Python adds up the points. The grades are drafts: the instructor makes the final
 
 ## Files
 
-- `question.json`: the question, reference answer and rubric
+- `question.json`: a practice question, reference answer and rubric
 - `answers.json`: three made-up student answers
 - `grade.py`: the agent
 
@@ -29,16 +29,34 @@ echo "ANTHROPIC_API_KEY=your-key-here" > .env
 python grade.py
 ```
 
-The results are saved in `results/`: `grades.csv` for a spreadsheet, and `report.md` with the
-reasons and feedback.
+The results are saved in `results/`: `grades.csv` has the points for each question and the total,
+and `reports/` has one file per student with the reasons and feedback.
 
-## Try your own question
+## Grade a whole exam
 
-Copy the two JSON files, change them, and run:
+Put all questions in one file, for example `private/exam.json`:
 
-```bash
-python grade.py --question private/q2.json --answers private/a2.json --out private/results
+```json
+{
+  "title": "Midterm",
+  "total_points": 100,
+  "questions": [
+    {
+      "id": "Q1",
+      "points": 10,
+      "question": "...",
+      "reference_answer": "...",
+      "rubric": [
+        {"id": "a", "points": 6, "criterion": "..."},
+        {"id": "b", "points": 4, "criterion": "..."}
+      ]
+    }
+  ]
+}
 ```
+
+The program stops before grading if the rubric points do not add up to `points` and
+`total_points`. If a question has a figure, describe the figure in the question text.
 
 ## Grade scanned paper exams
 
@@ -55,25 +73,25 @@ private/scans/
 ```
 
 ```bash
-python grade.py --question private/q2.json --scans private/scans --out private/results
+python grade.py --exam private/exam.json --scans private/scans --out private/results
 ```
 
-1. A **reader** step copies each handwritten answer as text. It does not see the reference answer,
+1. A **reader** step copies the handwritten answers to all questions as text. It does not see the reference answers,
    and it is told to keep the student's mistakes.
-2. The text is graded as usual, and `report.md` shows it under the grade so you can compare it
+2. The text is graded as usual, and the report shows it under the grade so you can compare it
    with the paper.
-3. Unreadable words, drawings and missing answers are marked `CHECK BY HAND`. Blank answers
-   are not scored.
+3. Unreadable words, drawings and missing answers are marked `CHECK BY HAND`, with the question
+   number. A blank answer is not graded and counts as 0 in the total until you decide.
 
 The reader can still misread handwriting without noticing. If it does, correct the text in
 `transcripts.json`, clear its `unclear` note, and grade again without reading the scans:
 
 ```bash
-python grade.py --question private/q2.json --answers private/results/transcripts.json --out private/results
+python grade.py --exam private/exam.json --answers private/results/transcripts.json --out private/results
 ```
 
-Each run grades one question. For an exam with several questions, make one question file for each
-and run the same scans once per question, with a different `--out` folder.
+The results are saved after every student. Each run replaces `grades.csv`, so use a new `--out`
+folder if you want to keep the old one.
 
 ## Before you use real student work
 
