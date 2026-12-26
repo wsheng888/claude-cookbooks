@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab</title>
+<style>
+:root { --ink:#191919; --soft:#5f5f5f; --line:#dcdcdc; --bg:#f6f7f9; --blue:#1757ac }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+main { max-width:1080px; margin:auto; padding:24px 16px 80px }
+h1 { font-size:26px; margin:0 } h2 { font-size:20px; margin:0 0 12px } h3 { font-size:16px; margin:20px 0 6px }
+section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; margin:0 0 16px }
+button,.pick,a.button { font:inherit; border:1px solid var(--blue); color:var(--blue); background:#fff; border-radius:7px; padding:8px 14px; cursor:pointer; display:inline-block; text-decoration:none; position:relative }
+button.main { background:var(--blue); color:#fff } button:disabled { opacity:.45; cursor:default } button.small { padding:3px 10px; font-size:14px }
+button.danger { border-color:#b3261e; color:#b3261e }
+button:focus-visible,a:focus-visible,.pick:focus-within,tr:focus-visible { outline:3px solid #84b9f3; outline-offset:2px }
+.pick input { position:absolute; left:0; bottom:0; opacity:0; width:1px; height:1px; padding:0; border:0 }
+input:not([type=checkbox],[type=file]),textarea,select { font:inherit; width:100%; border:1px solid #b9b9b9; border-radius:6px; padding:7px 9px; background:#fff }
+textarea { min-height:70px; resize:vertical } label { font-size:14px; color:var(--soft); display:block }
+nav { display:flex; gap:6px; margin:14px 0 16px } nav button { border-color:transparent; background:none; color:var(--soft) } nav button[aria-current] { background:#fff; border-color:var(--line); color:var(--ink); font-weight:600 }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center } .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:12px 0 }
+.soft { color:var(--soft); font-size:14px } .msg { padding:10px 14px; border-radius:8px; margin:0 0 16px; background:#fdecec; border:1px solid #dc3c3d } .msg.good { background:#eaf6ec; border-color:#7dbb86 }
+.stats { display:flex; gap:26px; flex-wrap:wrap; margin-bottom:14px } .stats b { font-size:22px; display:block; line-height:1.2 }
+.wide { overflow-x:auto } table { border-collapse:collapse; width:100%; font-size:15px } th { text-align:left; font-size:13px; color:var(--soft); font-weight:600 } th,td { padding:8px 10px 8px 0; border-bottom:1px solid var(--line); vertical-align:top } td.n,th.n { text-align:right; padding-right:18px }
+tbody tr.open { cursor:pointer } tbody tr.open:hover { background:#f3f6fb }
+.bad { color:#b3261e; font-weight:600 } .good { color:#006c10 } .partly { color:#8a4b00 }
+ul.steps { list-style:none; padding:0; margin:0 } ul.steps li { display:flex; gap:10px; padding:7px 0; border-top:1px solid var(--line) } ul.steps input { width:18px; height:18px; margin:4px 0 0; flex:none } ul.steps label { font-size:16px; color:var(--ink); flex:1 } ul.steps .done label { color:var(--soft); text-decoration:line-through }
+.proposal { border:1px solid #9dbbe3; background:#f3f8ff; border-radius:8px; padding:14px; margin-top:14px }
+@media (max-width:600px) { section { padding:14px } }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+const app = document.getElementById("app");
+let lab = null, tab = "equipment", message = "", good = "", busy = "", find = "", only = "all";
+let text = "", photo = "", photoName = "", answer = null, picked = new Set(), editing = null, person = null, readme = "", editLists = false;
+
+// All text goes in as text, never as HTML, because it comes from people and from the model.
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (["value", "disabled", "checked"].includes(k)) e[k] = v;
+    else if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+const button = (label, onclick, props = {}) => el("button", { type: "button", onclick, ...props }, label);
+const note = t => el("p", { class: "soft" }, t);
+
+async function api(path, body) {
+  let r;
+  try { r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", headers: { "X-Lab-Page": "1" }, body: JSON.stringify(body) }); }
+  catch { throw new Error("The program did not answer. Is it still running in the terminal?"); }
+  const data = await r.json().catch(() => ({ error: "The program did not answer. Is it still running?" }));
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+async function attempt(work, doing = "Saving") {
+  if (busy) return;
+  message = good = ""; busy = doing; render();
+  try { await work(); } catch (e) { message = e.message; }
+  busy = ""; render();
+  if (message) scrollTo(0, 0);
+}
+const load = async () => { lab = await api("state"); };
+const apply = (changes, after) => attempt(async () => {
+  const { done } = await api("apply", { changes });
+  after?.(); good = done.join(". ") + "."; await load();
+});
+
+function describe(c) {
+  const item = lab.items.find(i => i.id === c.item);
+  const name = item ? item.name + (item.location ? ` (${item.location})` : "") : "an item that is not in the list";
+  const count = c.quantity ?? 1;
+  const extra = ["category", "location", "broken", "tag", "notes"].filter(k => c[k] !== undefined && c[k] !== "").map(k => `${k}: ${c[k]}`).join(", ");
+  switch (c.action) {
+    case "add_item": return `Add ${count} × ${c.name ?? "?"}${extra ? ` (${extra})` : ""}`;
+    case "update_item": return `Change ${name}: ` + ["name", "quantity", "broken", "category", "location", "tag", "notes"].filter(k => c[k] !== undefined).map(k => `${k} ${item?.[k] === "" ? "empty" : item?.[k]} → ${c[k]}`).join(", ");
+    case "lend": return `Lend ${count} × ${name} to ${c.person}${c.due ? ` until ${c.due}` : ""}`;
+    case "give_back": return `${c.person} returns ${c.quantity ? c.quantity + " × " : "all of "}${name}`;
+    case "join": return `Add ${c.person ?? c.name}${c.project ? `, ${c.project}` : ""}${c.already_here ? " (already here, no joining list)" : ", with a joining list"}`;
+    case "leave": return `Start the leaving list of ${c.person}`;
+  }
+  return c.action;
+}
+
+async function takePhoto(file) {
+  if (!file) return;
+  await attempt(async () => {
+    let image;
+    try { image = await createImageBitmap(file); } catch { throw new Error("This photo cannot be read. Save it as JPG first."); }
+    const scale = Math.min(1, 1800 / Math.max(image.width, image.height));
+    const canvas = el("canvas"); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);  // this also drops the place where it was taken
+    photo = canvas.toDataURL("image/jpeg", .85).split(",")[1]; photoName = file.name;
+  }, "Reading the photo");
+}
+const send = () => attempt(async () => {
+  answer = null; answer = await api("ask", { text, photo }); picked = new Set(answer.changes.keys());
+}, "Asking Claude");
+function forget() { text = photo = photoName = ""; answer = null; }
+
+function askBox() {
+  return el("section", {},
+    el("h2", {}, "Tell the lab agent"),
+    el("textarea", { id: "ask", "aria-label": "Message", placeholder: "Lent the Pioneer to Alex until Friday.  Two sonar boards are broken.  Who has the Jetson?  Or paste a list of equipment.", value: text, oninput: e => { text = e.target.value; }, onkeydown: e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); } }),
+    el("div", { class: "row", style: "margin-top:10px" },
+      button("Send", send, { class: "main", disabled: !!busy }),
+      el("label", { class: "pick" }, photoName ? "Change photo" : "Add a photo", el("input", { type: "file", accept: "image/*", onchange: e => takePhoto(e.target.files[0]) })),
+      photoName && el("span", { class: "soft" }, photoName), photoName && button("Remove photo", () => { photo = photoName = ""; render(); }, { class: "small" })),
+    answer && el("div", { class: "proposal" },
+      el("div", {}, answer.reply),
+      answer.changes.length > 0 && [
+        el("ul", { class: "steps", style: "margin-top:10px" }, answer.changes.map((c, i) => el("li", {},
+          el("input", { type: "checkbox", id: "c" + i, checked: picked.has(i), onchange: e => { e.target.checked ? picked.add(i) : picked.delete(i); render(); } }),
+          el("label", { for: "c" + i }, describe(c))))),
+        el("div", { class: "row", style: "margin-top:10px" },
+          button(picked.size === 1 ? "Save this change" : `Save ${picked.size} changes`, () => apply(answer.changes.filter((_, i) => picked.has(i)).map(c => c.action === "join" ? { ...c, person: c.person ?? c.name } : c), forget), { class: "main", disabled: !!busy || !picked.size }),
+          button("Cancel", () => { answer = null; render(); }))]));
+}
+
+function itemForm() {
+  const it = editing, isNew = !it.id;
+  const field = (k, label, props = {}) => el("label", {}, label, el("input", { id: "f-" + k, value: it[k] ?? "", oninput: e => { it[k] = e.target.value; }, ...props }));
+  const loans = lab.loans.filter(x => x.item === it.id), here = lab.people.filter(p => p.status !== "left");
+  const list = (id, k) => el("datalist", { id }, [...new Set(lab.items.map(i => i[k]).filter(Boolean))].sort().map(v => el("option", { value: v })));
+  const close = () => { editing = null; };
+  const saved = lab.items.find(i => i.id === it.id), edits = { action: "update_item", item: it.id };
+  const changed = () => ["name", "category", "location", "quantity", "broken", "tag", "notes"].filter(k => { edits[k] = it[k]; return String(it[k]) !== String(saved[k]); }).length > 0;
+  return el("section", {},
+    el("h2", {}, isNew ? "New item" : lab.items.find(i => i.id === it.id)?.name),
+    el("div", { class: "grid" }, field("name", "Name"), field("category", "Category", { list: "cats" }), field("location", "Place", { list: "places" }),
+      field("quantity", "How many", { type: "number", min: isNew ? 1 : 0 }), field("broken", "Of these, broken", { type: "number", min: 0 }), field("tag", "University tag")),
+    list("cats", "category"), list("places", "location"), field("notes", "Notes"),
+    el("div", { class: "row", style: "margin-top:12px" },
+      button("Save", () => { if (!isNew && !changed()) { close(); return render(); } apply([isNew ? { ...it, action: "add_item" } : edits], close); }, { class: "main", disabled: !!busy }),
+      button("Close", () => { close(); render(); }),
+      !isNew && button("Remove from the list", () => { if (confirm(`Remove ${it.name} from the list?`)) apply([{ action: "remove_item", item: it.id }], close); }, { class: "danger" })),
+    !isNew && [el("h3", {}, "Lent to"),
+      loans.length ? el("ul", { class: "steps" }, loans.map(loanLine)) : note("Nobody has it."),
+      here.length ? el("div", { class: "grid", style: "align-items:end" },
+        el("label", {}, "Person", el("select", { id: "l-person", onchange: e => { it.to = e.target.value; } }, el("option", { value: "" }, "Choose"), here.map(p => { const o = el("option", { value: p.id }, p.name); o.selected = String(p.id) === it.to; return o; }))),
+        el("label", {}, "How many", el("input", { id: "l-count", type: "number", min: 1, value: it.count ?? 1, oninput: e => { it.count = e.target.value; } })),
+        el("label", {}, "Until (can be empty)", el("input", { id: "l-due", type: "date", value: it.due ?? "", oninput: e => { it.due = e.target.value; } })),
+        button("Lend", () => { if (!it.to) { message = "Choose a person first."; return render(); } apply([...(changed() ? [edits] : []), { action: "lend", item: it.id, person: Number(it.to), quantity: it.count ?? 1, due: it.due ?? "" }], close); }, { disabled: !!busy }))
+        : note("Add people on the People page before lending something out.")]);
+}
+const late = x => x.due && x.due < lab.today;
+const loanLine = (x) => el("li", {},
+  el("span", { style: "flex:1" }, `${x.quantity} × ${x.item_name}, ${x.person_name}, since ${x.since}`, x.due && [", until ", el("span", { class: late(x) ? "bad" : "" }, x.due + (late(x) ? " (late)" : ""))]),
+  button("Returned", () => apply([{ action: "give_back", loan: x.id }]), { class: "small", disabled: !!busy, "aria-label": `${x.person_name} returned ${x.item_name}` }));
+
+function equipment() {
+  const n = k => lab.items.reduce((s, i) => s + i[k], 0), lateCount = lab.loans.filter(late).length;
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = lab.items.filter(i => {
+    const who = lab.loans.filter(x => x.item === i.id);
+    if (only === "out" && !who.length || only === "broken" && !i.broken || only === "late" && !who.some(late) || only === "place" && i.location) return false;
+    const all = [i.name, i.category, i.location, i.tag, i.notes, ...who.map(x => x.person_name)].join(" ").toLowerCase();
+    return words.every(w => all.includes(w));
+  });
+  const open = i => { editing = { ...i, due: "" }; render(); document.getElementById("f-name").focus(); };
+  return [askBox(), editing && itemForm(), el("section", {},
+    el("div", { class: "stats" }, [["Kinds", lab.items.length], ["Pieces", n("quantity")], ["Lent out", n("out")], ["Broken", n("broken")], ["Late", lateCount]].map(([k, v]) => el("div", { class: k === "Late" && v ? "bad" : "" }, el("b", {}, String(v)), k))),
+    el("div", { class: "row", style: "margin-bottom:10px" },
+      el("input", { id: "find", type: "search", "aria-label": "Search", placeholder: "Search by name, place, person or tag", value: find, style: "flex:1;min-width:200px;width:auto", oninput: e => { find = e.target.value; if (!e.isComposing) render(); }, oncompositionend: e => { find = e.target.value; render(); } }),
+      el("select", { id: "only", "aria-label": "Show", style: "width:auto", onchange: e => { only = e.target.value; render(); } }, [["all", "Everything"], ["out", "Lent out"], ["late", "Late"], ["broken", "Broken"], ["place", "No place yet"]].map(([v, t]) => { const o = el("option", { value: v }, t); o.selected = v === only; return o; })),
+      button("Add an item", () => { editing = { quantity: 1, broken: 0 }; render(); document.getElementById("f-name").focus(); }),
+      el("a", { class: "button", href: "/api/equipment.csv" }, "Download for Excel")),
+    shown.length ? el("div", { class: "wide" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Item", "Category", "Place"].map(t => el("th", {}, t)), ["Total", "Broken", "Free"].map(t => el("th", { class: "n" }, t)), el("th", {}, "Who has it"))),
+      el("tbody", {}, shown.map(i => el("tr", { class: "open", tabindex: 0, onclick: () => open(i), onkeydown: e => { if (e.key === "Enter") open(i); } },
+        el("td", {}, i.name, i.tag && el("div", { class: "soft" }, i.tag)), el("td", {}, i.category), el("td", {}, i.location || el("span", { class: "soft" }, "not set")),
+        el("td", { class: "n" }, String(i.quantity)), el("td", { class: "n" + (i.broken ? " bad" : "") }, String(i.broken)), el("td", { class: "n" }, String(Math.max(i.free, 0))),
+        el("td", {}, lab.loans.filter(x => x.item === i.id).map(x => el("div", { class: late(x) ? "bad" : "" }, `${x.person_name}${x.quantity > 1 ? ` (${x.quantity})` : ""}${x.due ? `, until ${x.due}` : ""}`)))))))) 
+      : note(lab.items.length ? "Nothing fits this search." : "No equipment yet. Take a photo of one shelf and send it, or paste a list you already have."))];
+}
+
+const add = { name: "", project: "", here: false };
+function people() {
+  const p = person && lab.people.find(x => x.id === person);
+  if (p) return onePerson(p);
+  const count = (x, kind) => { const t = lab.tasks.filter(t => t.person === x.id && t.kind === kind); return t.length ? `${t.filter(t => t.done).length} of ${t.length}` : ""; };
+  const open = x => { person = x.id; readme = ""; render(); scrollTo(0, 0); };
+  return [el("section", {},
+    el("h2", {}, "People"),
+    lab.people.length ? el("div", { class: "wide" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Name", "Project", "Status", "Joining", "Leaving"].map(t => el("th", {}, t)), el("th", { class: "n" }, "Borrowed"))),
+      el("tbody", {}, lab.people.map(x => el("tr", { class: "open", tabindex: 0, onclick: () => open(x), onkeydown: e => { if (e.key === "Enter") open(x); } },
+        el("td", {}, x.name), el("td", {}, x.project), el("td", {}, { here: "In the lab", leaving: "Leaving", left: `Left ${x.left_on}` }[x.status]), el("td", {}, count(x, "joining")), el("td", {}, count(x, "leaving")),
+        el("td", { class: "n" }, String(lab.loans.filter(l => l.person === x.id).reduce((s, l) => s + l.quantity, 0)))))))) : note("Nobody yet. Add the people who are in the lab now.")),
+    el("section", {}, el("h2", {}, "Add a person"),
+      el("div", { class: "grid" }, el("label", {}, "Name", el("input", { id: "p-name", value: add.name, oninput: e => { add.name = e.target.value; } })), el("label", {}, "Project", el("input", { id: "p-project", value: add.project, oninput: e => { add.project = e.target.value; } }))),
+      el("div", { class: "row" }, el("input", { type: "checkbox", id: "p-here", checked: add.here, onchange: e => { add.here = e.target.checked; } }), el("label", { for: "p-here" }, "Was already in the lab, no joining list needed"),
+        button("Add", () => apply([{ action: "join", person: add.name, project: add.project, already_here: add.here }], () => { add.name = add.project = ""; }), { class: "main", disabled: !!busy }))),
+    el("section", {}, el("h2", {}, "The two lists"), note("Every new person gets a copy. Changing a list does not change the copies people already have."),
+      editLists ? [["joining", "Joining"], ["leaving", "Leaving"]].map(([k, t]) => el("label", {}, `${t}, one step per line`, el("textarea", { id: "list-" + k, rows: 14, value: editLists[k], oninput: e => { editLists[k] = e.target.value; } }))) : null,
+      editLists ? el("div", { class: "row", style: "margin-top:10px" },
+        button("Save the lists", () => attempt(async () => { await api("lists", { joining: editLists.joining.split("\n"), leaving: editLists.leaving.split("\n") }); editLists = false; good = "The lists are saved."; await load(); }), { class: "main", disabled: !!busy }), button("Cancel", () => { editLists = false; render(); }))
+        : button("Change the lists", () => { editLists = { joining: lab.lists.joining.join("\n"), leaving: lab.lists.leaving.join("\n") }; render(); }))];
+}
+let notes = null;
+function onePerson(p) {
+  if (notes?.id !== p.id) notes = { id: p.id, project: p.project, handoff: p.handoff };
+  const steps = kind => {
+    const t = lab.tasks.filter(t => t.person === p.id && t.kind === kind);
+    return t.length > 0 && el("section", {}, el("h2", {}, kind === "joining" ? "Joining" : "Leaving"), el("ul", { class: "steps" }, t.map(t => el("li", { class: t.done ? "done" : "" },
+      el("input", { type: "checkbox", id: "t" + t.id, checked: !!t.done, disabled: !!busy || p.status === "left", onchange: e => apply([{ action: "task", task: t.id, done: e.target.checked }]) }),
+      el("label", { for: "t" + t.id }, t.text), t.done && el("span", { class: "soft" }, t.done)))));
+  };
+  const loans = lab.loans.filter(l => l.person === p.id), open = lab.tasks.filter(t => t.person === p.id && t.kind === "leaving" && !t.done).length, c = p.readme_check;
+  return [
+    el("section", {}, button("← All people", () => { person = null; render(); }, { class: "small" }), el("h2", { style: "margin-top:14px" }, p.name),
+      note({ here: "In the lab" + (p.joined ? ` since ${p.joined}` : ""), leaving: `Leaving. Still open: ${open} steps, ${loans.length} borrowed items.`, left: `Left on ${p.left_on}` }[p.status]),
+      el("label", {}, "Project", el("input", { id: "n-project", value: notes.project, oninput: e => { notes.project = e.target.value; } })),
+      el("label", { style: "margin-top:10px" }, "Links to the code, data and handoff notes. Never write passwords here.", el("textarea", { id: "n-handoff", value: notes.handoff, oninput: e => { notes.handoff = e.target.value; } })),
+      el("div", { class: "row", style: "margin-top:10px" }, button("Save", () => apply([{ action: "person", person: p.id, ...notes }]), { class: "main", disabled: !!busy }),
+        p.status === "here" && button("Start the leaving list", () => apply([{ action: "leave", person: p.id }]), { disabled: !!busy }),
+        p.status === "leaving" && button("Everything is handed over", () => apply([{ action: "left", person: p.id }]), { disabled: !!busy || open > 0 || loans.length > 0 }),
+        p.status === "leaving" && button("Not leaving after all", () => { if (confirm("Remove the leaving list and its check marks?")) apply([{ action: "stay", person: p.id }]); }))),
+    el("section", {}, el("h2", {}, "Borrowed"), loans.length ? el("ul", { class: "steps" }, loans.map(loanLine)) : note("Nothing.")),
+    steps("leaving"),
+    p.status !== "left" && el("section", {}, el("h2", {}, "Check the README"),
+      note("Could a new student continue the project with this README alone? Paste it here and Claude looks for gaps."),
+      el("textarea", { id: "readme", "aria-label": "README", placeholder: "Paste the README", value: readme, oninput: e => { readme = e.target.value; } }),
+      el("div", { class: "row", style: "margin-top:10px" }, button("Check it", () => attempt(async () => { await api("readme", { person: p.id, text: readme }); await load(); }, "Checking the README"), { class: "main", disabled: !!busy }), el("a", { class: "button", href: "/api/readme-template.md" }, "Download a template")),
+      c && [el("h3", {}, c.ready ? el("span", { class: "good" }, "Good enough to hand over") : el("span", { class: "bad" }, "Not ready yet"), ` (checked ${c.date})`), el("p", {}, c.summary), c.secrets && el("p", { class: "bad" }, c.secrets),
+        el("div", { class: "wide" }, el("table", {}, el("tbody", {}, c.topics.map(t => el("tr", {}, el("td", {}, t.topic), el("td", { class: { good: "good", partly: "partly", missing: "bad" }[t.status] }, { good: "✓ Good", partly: "◐ Partly", missing: "✕ Missing" }[t.status]), el("td", {}, t.add))))))]),
+    steps("joining")];
+}
+const history_ = () => el("section", {}, el("h2", {}, "Last 100 changes"), lab.log.length ? el("div", { class: "wide" }, el("table", {}, el("tbody", {}, lab.log.map(l => el("tr", {}, el("td", { class: "soft", style: "white-space:nowrap" }, l.time), el("td", {}, l.text)))))) : note("Nothing yet."));
+
+function render() {
+  const a = document.activeElement, id = a?.id, at = a && "selectionStart" in a ? (() => { try { return a.selectionStart; } catch { return null; } })() : null;
+  const show = t => { tab = t; person = null; editing = null; message = good = ""; render(); };
+  app.replaceChildren(el("h1", {}, "Lab"),
+    el("nav", {}, [["equipment", "Equipment"], ["people", "People"], ["history", "History"]].map(([k, t]) => button(t, () => show(k), { "aria-current": tab === k ? "page" : null }))),
+    el("div", { "aria-live": "polite" }, busy && !["Saving"].includes(busy) && el("p", { class: "soft" }, busy + "…"), message && el("div", { class: "msg", role: "alert" }, message), good && el("div", { class: "msg good" }, good)),
+    ...(lab ? [{ equipment, people, history: history_ }[tab]()].flat(Infinity).filter(Boolean) : []));
+  if (id) { const e = document.getElementById(id); if (e) { e.focus({ preventScroll: true }); if (at !== null) try { e.setSelectionRange(at, at); } catch { /* not a text field */ } } }
+}
+attempt(load, "Loading");
+</script>
+</body>
+</html>

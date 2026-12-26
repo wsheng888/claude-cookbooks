@@ -1,5 +1,6 @@
 #!/bin/bash
-# Starts the course Q&A, write and grade, and review pages whenever this Mac user logs in.
+# Starts the course Q&A, write and grade, review and lab pages whenever this Mac user logs in.
+# The lab page is left out if it is not installed yet. Run this again after you install it.
 #   bash autostart.sh       set it up, and start the pages now
 #   bash autostart.sh off   take it away again
 set -e
@@ -31,10 +32,15 @@ if [ "$missing" = 1 ]; then
   exit 1
 fi
 
+lab="$code/claude-cookbooks/lab_agent"
+if [ ! -x "$lab/.venv/bin/python" ] || [ ! -f "$lab/.env" ]; then
+  echo "The lab page is not installed yet, so it is left out."
+fi
+
 mkdir -p "$box" "$HOME/Library/LaunchAgents"
 cat > "$box/start.command" <<'START'
 #!/bin/bash
-# Made by autostart.sh. Runs the three pages in this window and restarts one that stops.
+# Made by autostart.sh. Runs the pages in this window and restarts one that stops.
 export PYTHONUNBUFFERED=1
 code="$HOME/Documents/GitHub"
 
@@ -62,10 +68,13 @@ stop() {
 }
 trap stop INT TERM HUP EXIT
 
-echo "Keep this window open. Closing it stops the three web pages."
+echo "Keep this window open. Closing it stops the web pages."
 run "Course Q&A" mobile-robotics-ta 8000 &
 run "Write and grade" claude-cookbooks/grading_agent 8001 &
 run "Review" claude-cookbooks/review_agent 8002 &
+if [ -x "$code/claude-cookbooks/lab_agent/.venv/bin/python" ] && [ -f "$code/claude-cookbooks/lab_agent/.env" ]; then
+  run "Lab" claude-cookbooks/lab_agent 8003 &
+fi
 wait
 START
 chmod 700 "$box/start.command"

@@ -101,7 +101,7 @@ PowerPoint 的讲义，先打开，用 File 里的 Export 存成 PDF，再上传
 
 ## 自动启动，只设一次
 
-设好以后，每次登录 Ray Mini，三个网页都会自己启动，不用再敲 python app.py。哪个网页停了，它会自己重新开。
+设好以后，每次登录 Ray Mini，三个网页都会自己启动，不用再敲 python app.py。装了实验室管理网页的话，它也会一起启动。哪个网页停了，它会自己重新开。
 
 1. 在 Ray Mini 里打开 GitHub Desktop，在 claude-cookbooks 里点 Fetch origin，再点 Pull origin。
 2. 在终端运行下面这一行：
