@@ -64,6 +64,8 @@ READER = """You copy one student's handwritten exam answers from scanned pages. 
   continue on another page. The scan may also contain questions that are not listed: skip them.
 - Copy exactly what is written, including spelling, code and technical mistakes. Never correct,
   complete or improve it. Leave out crossed-out text, the printed question, names and student IDs.
+- If the student marks a printed choice, for example circles True or the letter B, write only that
+  choice: True, or B. If the mark is not clear, add a note in unclear.
 - Write [?] for any word or symbol you cannot read. Do not guess.
 - Describe a drawing in square brackets, for example [Drawing: ...].
 - unclear: one short note, with the page number, for each unreadable part and each drawing.
@@ -182,8 +184,30 @@ def find_errors(grade: Grade, rubric: list[dict]) -> str:
     return " ".join(errors)
 
 
+def grade_choice(question: dict, answer: str) -> Grade | None:
+    """Grade True or False and multiple choice without the model, if only a choice was written."""
+    right = re.match(r"(True|False|[A-H])\.", question["reference_answer"].strip())
+    given = re.fullmatch(r"\W*(true|false|[a-h])\W*", answer, flags=re.I)
+    if not right or not given or len(question["rubric"]) != 1:
+        return None
+    item, correct = question["rubric"][0], given[1].lower() == right[1].lower()
+    reason = "Correct." if correct else f"The correct answer is {right[1]}."
+    score = ItemScore(
+        id=item["id"], score=item["points"] if correct else 0, evidence=answer, reason=reason
+    )
+    feedback = (
+        reason
+        if correct
+        else f"{reason} {question['reference_answer'].strip()[len(right[0]) :].strip()}"
+    )
+    return Grade(items=[score], feedback=feedback.strip())
+
+
 def grade_answer(client, question: dict, answer: str) -> tuple[Grade, str]:
     """Return the grade and a note, which is empty if the checker approved the grade."""
+    simple = grade_choice(question, answer)
+    if simple:
+        return simple, ""
     task = (
         f"<question>\n{question['question']}\n</question>\n"
         f"<reference_answer>\n{question['reference_answer']}\n</reference_answer>\n"

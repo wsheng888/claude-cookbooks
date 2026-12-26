@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Grading</title>
+<title>Exams</title>
 <style>
 :root { --ink:#191919; --soft:#666; --line:#dcdcdc; --bg:#f6f7f9; --blue:#1757ac;
   --full:#1757ac; --part:#519ced; --zero:#b6d5f8; --warn:#8a4b00; }
@@ -16,7 +16,7 @@ button,.pick { font:inherit; border:1px solid var(--blue); color:var(--blue); ba
 button.main { background:var(--blue); color:#fff } button:disabled { opacity:.45; cursor:default }
 button.x { border:0; padding:2px 8px; color:var(--soft) }
 .pick:focus-within, button:focus-visible, a:focus-visible { outline:3px solid #84b9f3; outline-offset:2px }
-.pick input { position:absolute; opacity:0; width:1px; height:1px }
+.pick input { position:absolute; left:0; bottom:0; opacity:0; width:1px; height:1px; padding:0 }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px }
 .card { border:1px solid var(--line); border-radius:8px; padding:14px; position:relative }
 .card p, .soft { color:var(--soft); font-size:14px; margin:4px 0 10px }
@@ -39,6 +39,11 @@ svg { width:100%; height:auto; display:block } svg text { font:12px system-ui,sa
 .legend { display:flex; gap:16px; font-size:13px; color:var(--soft) } .legend i { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:5px }
 #tip { position:fixed; pointer-events:none; background:#191919; color:#fff; font-size:13px; padding:5px 9px; border-radius:6px; display:none; z-index:9 }
 progress { width:100%; height:12px } .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center }
+nav { display:flex; gap:6px; margin:0 0 18px; border-bottom:1px solid var(--line) } nav a { padding:8px 16px; text-decoration:none; color:var(--soft); border-bottom:3px solid transparent } nav a.on { color:var(--blue); border-color:var(--blue); font-weight:600 }
+select { font:inherit; width:100%; border:1px solid var(--line); border-radius:6px; padding:8px 9px; background:#fff } input.box { width:18px; height:18px; vertical-align:-3px } button.small { padding:3px 10px; font-size:14px } .pick.off { opacity:.45 } label { font-size:14px; color:var(--soft) } label.pick { font-size:16px; color:var(--blue); position:relative }
+.counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end } .item.two { grid-template-columns:80px 1fr 36px } .prose { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 } pre.code { background:#f3f5f8; border-radius:6px; padding:8px 10px; font:14px/1.45 ui-monospace,monospace; white-space:pre-wrap; margin:6px 0 }
+img.fig { display:block; width:100%; max-width:560px; margin:10px 0; background:#fff } ol.files { padding:0; margin:10px 0 0; font-size:14px; list-style:none; max-height:320px; overflow:auto } ol.files li { display:flex; justify-content:space-between; overflow-wrap:anywhere } ol.num { counter-reset:n } ol.num li span::before { counter-increment:n; content:counter(n) ". " }
+.paper { display:none } @media print { .paper { display:block; font:11pt/1.4 "Times New Roman",serif } .paper h1 { text-align:center; font-size:16pt; margin:0 } .paper h2 { font-size:13pt; margin:14pt 0 4pt; break-after:avoid } .pq { break-inside:avoid; margin:8pt 0 } .paper pre.code { font-size:10pt } }
 dialog { width:min(800px,94vw); border:1px solid var(--line); border-radius:10px } dialog pre { white-space:pre-wrap; font:14px/1.5 ui-monospace,monospace }
 .find { border-left:3px solid var(--blue); padding-left:14px; margin:14px 0 } .find p { margin:4px 0 }
 @media print { .noprint { display:none!important } body { background:#fff } section { border:0; padding:0; break-inside:auto } svg,.find,tr { break-inside:avoid }
@@ -49,6 +54,7 @@ dialog { width:min(800px,94vw); border:1px solid var(--line); border-radius:10px
 <main id="app"></main>
 <div id="tip"></div>
 <dialog id="report"><div class="row"><button onclick="this.closest('dialog').close()">Close</button></div><div id="scores"></div><pre></pre></dialog>
+<script src="/write.js"></script>
 <script>
 "use strict";
 const app = document.getElementById("app"), tip = document.getElementById("tip");
@@ -60,8 +66,9 @@ function el(tag, props = {}, ...kids) {
   const svg = ["svg", "rect", "line", "path", "text", "circle", "g"].includes(tag);
   const e = svg ? document.createElementNS(NS, tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
+    if (v === undefined) continue;
     if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (["value", "disabled", "multiple", "webkitdirectory", "open"].includes(k)) e[k] = v;
+    else if (["value", "disabled", "checked", "multiple", "webkitdirectory", "open"].includes(k)) e[k] = v;
     else e.setAttribute(k, v);
   }
   e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
@@ -91,6 +98,8 @@ async function load() {
   clearTimeout(timer);
   const id = location.hash.slice(1);
   record = null;
+  if (isDesk(id)) { job = null; exam = null; await loadDesk(id); return; }
+  desk = null; deskDirty = false;
   if (id.startsWith("class?")) {
     const r = await fetch("/api/class?" + id.slice(6)); record = await r.json(); job = null; exam = null; return;
   }
@@ -154,17 +163,18 @@ function home() {
   })
     .catch(e => list.replaceChildren(e.message));
   const create = e => { e.preventDefault(); attempt(async () => { const r = await api("POST", "", { title: name.value, course: course.value, semester: semester.value }); location.hash = r.id; }); };
-  return [el("h1", {}, "Grading"),
+  return [el("h1", {}, "Grade an assignment"),
     el("section", {}, el("h2", {}, "New assignment"), el("form", { class: "row", onsubmit: create }, f1, f2, f3, courses, terms, el("button", { class: "main" }, "Start"))),
     el("section", {}, el("h2", {}, "Earlier assignments"), list)];
 }
 
 function uploads() {
   const f = job.files, students = new Set(f.work.map(n => n.includes("/") ? n.split("/")[0] : n.replace(/\.[^.]+$/, ""))).size;
+  const upload12 = job.exam_link ? [el("div", { class: "card" }, el("b", {}, "Exam"), el("p", {}, "The questions, answers and points come from the exam you wrote here."), el("a", { href: "#exam/" + job.exam_link }, "Open the exam"))] : null;
   return el("section", { class: "noprint" }, el("h2", {}, "1. Upload"),
-    el("div", { class: "cards" },
-      el("div", { class: "card" }, el("b", {}, "Assignment"), el("p", {}, "The homework or exam. Skip it if the solution includes the questions."), picker("Upload assignment", "assignment", { multiple: true, accept: ".pdf,.png,.jpg,.jpeg,.webp" }), fileList("assignment", f.assignment)),
-      el("div", { class: "card" }, el("b", {}, "Solution"), el("p", {}, "Your answers, with points if you have them."), picker("Upload solution", "solution", { multiple: true, accept: ".pdf,.png,.jpg,.jpeg,.webp,.json" }), fileList("solution", f.solution)),
+    el("div", { class: "cards" }, upload12 ||
+      [      el("div", { class: "card" }, el("b", {}, "Assignment"), el("p", {}, "The homework or exam. Skip it if the solution includes the questions."), picker("Upload assignment", "assignment", { multiple: true, accept: ".pdf,.png,.jpg,.jpeg,.webp" }), fileList("assignment", f.assignment)),
+      el("div", { class: "card" }, el("b", {}, "Solution"), el("p", {}, "Your answers, with points if you have them."), picker("Upload solution", "solution", { multiple: true, accept: ".pdf,.png,.jpg,.jpeg,.webp,.json" }), fileList("solution", f.solution))],
       el("div", { class: "card" }, el("b", {}, "Student work"), el("p", {}, "One folder with one file per student, or a subfolder per student. An unzipped Canvas download works."), picker("Choose folder", "work", { webkitdirectory: true, multiple: true }),
         f.work.length ? el("p", {}, `${students} student(s), ${f.work.length} file(s) `, el("button", { class: "x", disabled: !!job.running.task, onclick: () => confirm("Remove all student files from this assignment?") && go("clear-work") }, "Remove all")) : null, fileList("work", f.work))),
     uploading ? el("p", { role: "status" }, uploading) : null);
@@ -175,16 +185,16 @@ function rubric() {
   const s = el("section", { class: "noprint" }, el("h2", {}, "2. Rubric"));
   if (working) { s.append(el("p", { role: "status" }, "Reading the solution and drafting a rubric. This can take a few minutes."), el("progress")); return s; }
   const again = () => (!exam || confirm("Draft again? This replaces the rubric below and removes any grades.")) && attempt(async () => { dirty = false; await api("POST", `/${job.id}/draft`); await load(); });
-  s.append(el("button", { class: exam ? "" : "main", disabled: off || !job.files.solution.length, onclick: again }, exam ? "Draft again" : "Draft the rubric"));
+  if (!job.exam_link) s.append(el("button", { class: exam ? "" : "main", disabled: off || !job.files.solution.length, onclick: again }, exam ? "Draft again" : "Draft the rubric"));
   if (!exam) return s;
   const change = (o, k, num) => e => { o[k] = num ? parseFloat(e.target.value) : e.target.value; dirty = true; save.disabled = off; sums(); };
   const save = el("button", { disabled: off || !dirty, onclick: () => (!job.stats || confirm("Save the rubric? Changing questions or points removes the current grades.")) && attempt(async () => { await api("PUT", `/${job.id}/exam`, exam); dirty = false; await load(); }) }, "Save rubric");
   const total = el("b"), heads = [];
   const sum = q => q.rubric.reduce((a, r) => a + (r.points || 0), 0);
   const sums = () => { exam.questions.forEach((q, i) => heads[i].textContent = `${q.id}: ${fmt(sum(q))} points`); total.textContent = `Total: ${fmt(exam.questions.reduce((a, q) => a + sum(q), 0))} points`; };
-  s.append(el("p", { class: "soft" }, "This is a draft. Check the points and the reference answers before you grade."));
+  s.append(el("p", { class: "soft" }, job.exam_link ? "From the exam you wrote. If you changed the exam in Word, make the same changes here before you grade." : "This is a draft. Check the points and the reference answers before you grade."));
   if (exam.notes?.length) s.append(el("div", { class: "note" }, el("b", {}, "Please check"), el("ul", {}, exam.notes.map(n => el("li", {}, n)))));
-  const details = el("details", { open: !job.stats }, el("summary", {}, "Questions and points"));
+  const details = el("details", { open: !job.stats && !job.exam_link }, el("summary", {}, "Questions and points"));
   exam.questions.forEach((q, i) => {
     heads[i] = el("b", { style: "display:block" });
     details.append(el("div", { class: "q" }, heads[i],
@@ -328,16 +338,22 @@ function results() {
 }
 function render() {
   // While grading, redraw only if something changed, so open sections stay open.
-  const now = JSON.stringify([job, message, uploading]);
-  const y = scrollY, note = message || job?.running.error;
-  if (now === seen && job?.running.task) return;
+  const now = JSON.stringify([job, message, uploading, desk?.running]);
+  const y = scrollY, note = message || (job || desk)?.running?.error;
+  if (now === seen && (job || desk)?.running?.task) return;
   seen = now; tip.style.display = "none";
   const box = note ? el("div", { class: "msg", role: "alert" }, note) : null;
-  app.replaceChildren(...(job ? [el("p", { class: "noprint" }, el("a", { href: "#" }, "← All assignments")), el("h1", {}, job.title), el("p", { class: "soft" }, `${job.course}, ${job.semester} `, el("a", { href: classLink(job) }, "Class standing")), box, uploads(), rubric(), grading(), ...(job.stats ? results() : [])] : record ? [box, ...classPage()] : [box, ...home()]).filter(Boolean));
-  document.title = job ? job.title : "Grading"; scrollTo(0, y);
+  const tabs = el("nav", { class: "noprint" }, el("a", { href: "#write", class: desk ? "on" : "" }, "Write"), el("a", { href: "#", class: desk ? "" : "on" }, "Grade"));
+  app.replaceChildren(tabs, ...(desk ? [box, ...deskPage()].flat() : job ? [el("p", { class: "noprint" }, el("a", { href: "#" }, "← All assignments")), el("h1", {}, job.title), el("p", { class: "soft" }, `${job.course}, ${job.semester} `, el("a", { href: classLink(job) }, "Class standing")), box, uploads(), rubric(), grading(), ...(job.stats ? results() : [])] : record ? [box, ...classPage()] : [box, ...home()]).filter(Boolean));
+  document.title = job ? job.title : desk?.title || "Exams"; scrollTo(0, y);
 }
-addEventListener("hashchange", () => attempt(async () => { job = null; record = null; await load(); }));
-addEventListener("beforeunload", e => { if (dirty || uploading) e.preventDefault(); });
+let here = location.hash;
+addEventListener("hashchange", () => {
+  if (location.hash === here) return;
+  if (deskDirty && !confirm("Leave without saving your changes?")) { history.back(); return; }
+  here = location.hash; deskDirty = false; attempt(async () => { job = null; record = null; desk = desk?.page === "write" ? desk : null; await load(); });
+});
+addEventListener("beforeunload", e => { if (dirty || deskDirty || uploading) e.preventDefault(); });
 attempt(load);
 </script>
 </body>

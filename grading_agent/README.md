@@ -1,6 +1,7 @@
-# Grading agent (ECEN4213 practice example)
+# Exam agent: write exams and grade them
 
-Grades one question or a whole exam against a rubric, from text or scanned paper. It is based on the
+Writes quizzes, homework and exams from your lectures, and grades student work against a rubric, from text or
+scanned paper. The grading is based on the
 [evaluator-optimizer pattern](../patterns/agents/evaluator_optimizer.ipynb).
 
 1. The **grader** scores each rubric item and quotes the student's words as evidence.
@@ -14,7 +15,10 @@ Python adds up the points. The grades are drafts: the instructor makes the final
 - `question.json`: a practice question, reference answer and rubric
 - `answers.json`: three made-up student answers
 - `grade.py`: the agent
-- `app.py`, `page.html`: a web page for the agent
+- `app.py`, `page.html`: a web page with two parts, Write and Grade
+- `exams.py`, `writer.py`, `write.js`: courses, question banks and writing exams
+- `materials.py`, `word_export.py`: reading lectures, making Word files
+- `storage.py`: where the data is and how slow steps run
 - `analysis.py`: class statistics, standing and the written analysis
 - `INSTALL_MAC_MINI.md`: installation steps for a Mac mini (in Chinese)
 
@@ -42,6 +46,22 @@ python app.py
 ```
 
 Open http://127.0.0.1:8001 and keep the terminal window open.
+
+### Write
+
+1. Add a **course** and upload its **lectures** (PDF, PowerPoint or Word, with the number in the file name).
+   Labs are optional. Add **old exams** to its question bank, one at a time, with the answer key.
+2. Choose the kind (quiz, homework, midterm, final), the first and last lecture, how many questions of each
+   type, the points, the time and the difficulty.
+3. Claude writes the questions, solves them again without seeing the answers, and rewrites the ones with a
+   problem. What it could not fix is marked for you.
+4. Read and edit everything. You can ask for another question or take one from the bank.
+5. **Finish the exam** puts the questions in the bank and marks them as used, so that the next exam avoids them.
+6. Save the exam and the solution as Word or PDF, and click **Grade this exam** when the work comes in.
+
+Only the text of the lectures is read, not their pictures. A lecture that is a scan cannot be used.
+
+### Grade
 
 1. Fill in the semester, course and assignment name.
 2. Upload the **assignment** (optional), your **solution**, and the **folder of student work**: one
