@@ -49,7 +49,7 @@ function deskHome() {
 }
 function planForm(courses) {
   const fresh = kind => { const [n, total, minutes] = START[kind]; return { kind, title: kind, counts: Object.fromEntries(Object.keys(TYPES).map((t, i) => [t, n[i]])), total, minutes }; };
-  const p = desk.plan ??= { course: courses[0].id, semester: desk.exams[0]?.semester || "", first: 1, last: courses[0].lectures.length, difficulty: "mixed", avoid: true, wish: "", ...fresh("Quiz") };
+  const p = desk.plan ??= { course: courses[0].id, semester: desk.exams[0]?.semester || "", first: 1, last: courses[0].lectures.length, difficulty: "mixed", avoid: true, pictures: true, wish: "", ...fresh("Quiz") };
   const course = courses.find(c => c.id === p.course) || courses[0];
   const field = (label, input, width = 150) => el("label", { style: `flex:1;min-width:${width}px` }, label, input);
   const pick = (values, value, change) => { const s = el("select", { onchange: e => change(e.target.value) }, values.map(([v, t]) => el("option", { value: v }, t))); s.value = value; return s; };
@@ -66,6 +66,7 @@ function planForm(courses) {
     el("h3", {}, "Number of questions"), el("div", { class: "counts" }, Object.entries(TYPES).map(([k, t]) => el("label", {}, t, num(p.counts, k, { max: 60, step: 1 })))),
     el("div", { class: "row", style: "margin-top:10px" }, field("Total points", num(p, "total", { min: 0.5, step: 0.5 })), field("Minutes (0 for no limit)", num(p, "minutes", { step: 1 })), field("Difficulty", pick(["easy", "medium", "hard", "mixed"].map(d => [d, d]), p.difficulty, v => p.difficulty = v))),
     el("label", { style: "display:block;margin:12px 0" }, el("input", { type: "checkbox", class: "box", checked: p.avoid, onchange: e => p.avoid = e.target.checked }), " Avoid questions that were used before"),
+    el("label", { style: "display:block;margin:12px 0" }, el("input", { type: "checkbox", class: "box", checked: p.pictures, onchange: e => p.pictures = e.target.checked }), " Look at the pictures in the PDF lectures too (about $0.20 more for each lecture of 30 pages)"),
     el("label", {}, "Anything else? (optional)", el("textarea", { value: p.wish, oninput: e => p.wish = e.target.value, placeholder: "For example: one design question about interrupts, linked to Lab 3" })),
     line, el("button", { class: "main" }, "Write the exam")));
 }
@@ -77,12 +78,12 @@ function coursePage() {
     const bad = [];
     for (const [i, f] of files.entries()) { uploading = `Uploading ${i + 1} of ${files.length}`; render(); try { if (f.size > 60e6) throw new Error("over 60 MB"); await call("PUT", `courses/${c.id}/${kind}?name=${encodeURIComponent(f.name)}`, f); } catch (x) { bad.push(x.message.includes(f.name) ? x.message : `${f.name}: ${x.message}`); } }
     uploading = ""; await load(); if (bad.length) throw new Error(bad.join(" ")); }); } }));
-  const files = (kind, numbered) => el("ol", { class: "files" + (numbered ? " num" : "") }, c.files[kind].map(n => el("li", {}, el("span", {}, n), el("button", { class: "x", "aria-label": "Remove " + n, disabled: off, onclick: () => act("DELETE", `courses/${c.id}/${kind}?name=${encodeURIComponent(n)}`) }, "✕"))));
+  const files = (kind, numbered) => el("ol", { class: "files" + (numbered ? " num" : "") }, c.files[kind].map(n => el("li", {}, el("span", {}, n, numbered && !/\.pdf$/i.test(n) ? el("span", { class: "soft" }, " (text only, save it as PDF to include the pictures)") : null), el("button", { class: "x", "aria-label": "Remove " + n, disabled: off, onclick: () => act("DELETE", `courses/${c.id}/${kind}?name=${encodeURIComponent(n)}`) }, "✕"))));
   const title = el("input", { placeholder: "For example: Final Exam" }), semester = el("input", { placeholder: "For example: Fall 2026" });
   const importing = c.running.task === "import";
   return [el("p", {}, el("a", { href: "#write" }, "← Write an exam")), el("h1", {}, c.name), uploading ? el("p", { role: "status" }, uploading) : null,
     el("section", {}, el("h2", {}, "Course material"), el("div", { class: "cards" },
-      el("div", { class: "card" }, el("b", {}, "Lectures"), el("p", {}, "PDF, PowerPoint or Word. The order below is the lecture number, so put the number in the file name."), up("lectures", ".pdf,.pptx,.docx", "Upload lectures"), files("lectures", true)),
+      el("div", { class: "card" }, el("b", {}, "Lectures"), el("p", {}, "PDF is best: Claude sees the text and the pictures. From PowerPoint and Word it reads only the text. The order below is the lecture number, so put the number in the file name."), up("lectures", ".pdf,.pptx,.docx", "Upload lectures"), files("lectures", true)),
       el("div", { class: "card" }, el("b", {}, "Labs (optional)"), el("p", {}, "Lab guides and code. Code and design questions use them."), up("labs", ".pdf,.pptx,.docx,.txt,.md,.c,.h,.cpp,.hpp,.ino,.py,.s,.asm,.launch,.yaml", "Upload labs"), files("labs")))),
     el("section", {}, el("h2", {}, "Add an old exam or homework"), el("p", { class: "soft" }, "One exam at a time, together with its answer key if you have it. Every question goes into the bank below. Use a version without student names."),
       importing ? [el("p", { role: "status" }, "Copying the questions. This can take a few minutes."), el("progress")] : [up("past", ".pdf,.docx,.png,.jpg,.jpeg,.webp", "Upload old exam"), files("past"),

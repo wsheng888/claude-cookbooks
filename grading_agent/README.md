@@ -59,7 +59,10 @@ Open http://127.0.0.1:8001 and keep the terminal window open.
 5. **Finish the exam** puts the questions in the bank and marks them as used, so that the next exam avoids them.
 6. Save the exam and the solution as Word or PDF, and click **Grade this exam** when the work comes in.
 
-Only the text of the lectures is read, not their pictures. A lecture that is a scan cannot be used.
+Upload the lectures as PDF. Claude then gets the text and a picture of every page, so it can use diagrams,
+circuits and scans. The checks afterwards only get the pages that the questions name. The pictures cost about
+$0.20 for a lecture of 30 pages, and you can turn them off for an exam. From PowerPoint and Word files only
+the text is read.
 
 ### Grade
 

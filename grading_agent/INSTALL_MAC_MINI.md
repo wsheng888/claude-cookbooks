@@ -67,16 +67,18 @@ python app.py
 ## 第六步：放进课程的材料，每门课做一次
 
 1. 点 Write，在 Courses 里填课程名字，比如 ECEN4213，点 Add course。
-2. 点 Upload lectures，把讲义一起选上。PDF、PowerPoint 和 Word 都行。文件名里要有第几讲的数字，它按数字排顺序。
+2. 点 Upload lectures，把讲义一起选上。最好用 PDF，这样它连图一起看。PowerPoint 和 Word 也能传，但是只读文字。文件名里要有第几讲的数字，它按数字排顺序。
 3. 有 lab 的说明和代码，也可以传，不传也行。
 4. 点 Upload old exam，传以前的考卷和答案。一次只放一份考卷，填好是哪次考试、哪个学期，点 Add to the bank。等它拆完，再放下一份。
+
+PowerPoint 的讲义，先打开，用 File 里的 Export 存成 PDF，再上传。
 
 讲义和考卷在你的 Google Drive 里，要先下载到 MacBook，再从网页上传。Google 文档格式的考卷，先下载成 PDF 或 Word。不要用有学生名字的考卷。
 
 ## 第七步：出一份题试试
 
 1. 点上面的 Write，在 New exam 里选课程、学期和类型：Quiz、Homework、Midterm Exam 或 Final Exam。先用 Quiz 试，题少，快一些。
-2. 选从第几讲到第几讲，填每种题几道、总分、时间和难度，点 Write the exam。要等几分钟。
+2. 选从第几讲到第几讲，填每种题几道、总分、时间和难度。Look at the pictures 这一格打着勾，它就看讲义里的图；不想多花钱，可以去掉。然后点 Write the exam。要等几分钟。
 3. 每道题和答案都自己看一遍。黄色的框是它没把握的。可以改，可以删，也可以点 Write another one 换一道，或者从题库里加。
 4. 看好以后点 Finish the exam。题目会进题库，记上是这个学期用过的，下次出题自动避开。
 5. 点 Exam in Word 或 Exam as PDF 拿考卷，点 Solution in Word 或 Solution as PDF 拿答案。
@@ -115,12 +117,14 @@ python app.py
 - **Tailscale 出来一大堆说明：** 命令没有打全，多半是少了最后的 8001。从这里整行复制。
 - **网页说 The program did not answer：** 终端里的程序停了，重新启动。
 - **网页说 Add your ANTHROPIC_API_KEY：** 第三步没有做成。
-- **讲义说 has almost no text：** 这份讲义是扫描的或者全是图片，它读不了。换成原来的 PowerPoint 或 PDF。
+- **讲义说 has almost no text：** 这份 PowerPoint 或 Word 里几乎没有文字，换成 PDF 上传。如果是 PDF，就把 Look at the pictures 打上勾。
+- **网页说 too much to look at in one step：** 选的讲义加起来页数太多。少选几讲，或者去掉 Look at the pictures 的勾。
 
 ## 要注意的事
 
 - 题目和答案都是草稿。它自己会再做一遍来核对，但是还是会出错，发给学生以前一定要自己看。
-- 它只读讲义里的文字，看不到图。只在图里讲过的内容，要在 Anything else 里告诉它。
+- PDF 讲义里的图它能看，但是可能看错，尤其是很小的字和很密的电路图。用到图的题目要多看一眼。
+- 看图要多花一点钱，一讲 30 页大约多两毛钱。
 - 用真的学生作业以前，先问学校 IT，能不能交给 Claude API 处理。作业页面会发出去，上面写的名字也会一起发出去。
 - 先自己批 10 到 20 份，跟它的分数比一比。最后由你决定。
 - 出题的估计费用显示在考卷的页面上。准确的数字在 platform.claude.com 的 Usage 或 Cost 页面。

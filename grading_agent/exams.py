@@ -10,7 +10,7 @@ from pathlib import Path
 
 import storage
 import writer
-from materials import CODE, IMAGES, OFFICE, as_text, natural
+from materials import CODE, IMAGES, OFFICE, as_text, natural, page_pictures
 from pydantic import BaseModel, Field, ValidationError
 from storage import Problem, busy, get_client, lock, read_json, running, start, write_json
 from word_export import make_word
@@ -64,6 +64,7 @@ class Plan(BaseModel):
     minutes: float = Field(ge=0, le=1000)
     difficulty: str = Field(pattern=r"^(easy|medium|hard|mixed)$")
     avoid: bool
+    pictures: bool
     wish: str = Field(max_length=2000)
 
 
@@ -176,7 +177,8 @@ def course_action(handler, course: str, action: str, query: dict) -> None:
         target.write_bytes(handler.body(MAX_FILE))
         if action == "lectures":
             try:
-                as_text(target)  # say it now if a lecture cannot be read
+                as_text(target, with_pictures=True)  # say it now if a lecture cannot be read
+                page_pictures(target)
             except Problem:
                 target.unlink()
                 raise
@@ -204,19 +206,24 @@ def exam_plan(exam: dict) -> dict:
     return {**exam["plan"], "course": exam["course"], "semester": exam["semester"]}
 
 
-def exam_material(exam: dict) -> tuple[Path, str, str, list[dict]]:
+def exam_material(exam: dict) -> tuple[str, writer.Pictures, str, list[dict]]:
+    """The text of the lectures, their pages as pictures, the labs and the question bank."""
     course = folder_of("courses", exam["course_id"])
     chosen = [course / "lectures" / n for n in exam["lectures"]]
     lost = [p.name for p in chosen if not p.is_file()]
     if lost:
         raise Problem(f"These lectures are gone: {', '.join(lost)}. Upload them again.")
-    lectures = "\n\n".join(f"[file {p.name}]\n{as_text(p)}" for p in chosen)
+    look = exam["plan"]["pictures"]
+    lectures = "\n\n".join(f"[file {p.name}]\n{as_text(p, look)}" for p in chosen)
+    pictures = {}
+    for p in chosen if look else []:
+        pictures |= {(p.name, n): picture for n, picture in enumerate(page_pictures(p), 1)}
     labs = ""
     if exam["plan"]["counts"].get("code") or exam["plan"]["counts"].get("design"):
         labs = "\n\n".join(f"[file {p.name}]\n{as_text(p)}" for p in files_in(course / "labs"))
     # Questions from this exam itself are not past questions.
     own = {q["uid"] for q in exam["questions"]}
-    return course, lectures, labs, [q for q in load_bank(course) if q["uid"] not in own]
+    return lectures, pictures, labs, [q for q in load_bank(course) if q["uid"] not in own]
 
 
 def new_exam(given: dict) -> str:
@@ -261,11 +268,12 @@ def new_exam(given: dict) -> str:
 
 def write_all(folder: Path, state: dict) -> None:
     exam = read_json(folder / "exam.json")
-    _, lectures, labs, bank = exam_material({**exam, "questions": []})
+    state["now"] = "Reading the lectures"
+    lectures, pictures, labs, bank = exam_material({**exam, "questions": []})
     spent: list[float] = []
     try:
         questions = writer.write_exam(
-            get_client(), exam_plan(exam), lectures, labs, bank, state, spent
+            get_client(), exam_plan(exam), lectures, pictures, labs, bank, state, spent
         )
     finally:
         add_cost(folder, spent)
@@ -277,7 +285,7 @@ def write_all(folder: Path, state: dict) -> None:
 def replace_one(folder: Path, uid: str, wish: str, state: dict) -> None:
     exam = read_json(folder / "exam.json")
     old = find(exam["questions"], uid)
-    _, lectures, labs, bank = exam_material(exam)
+    lectures, pictures, labs, bank = exam_material(exam)
     spent: list[float] = []
     try:
         new = writer.replace_question(
@@ -287,6 +295,7 @@ def replace_one(folder: Path, uid: str, wish: str, state: dict) -> None:
             old,
             wish,
             lectures,
+            pictures,
             labs,
             bank,
             state,

@@ -1,4 +1,6 @@
 anthropic
+pillow
 pypdf
+pypdfium2
 python-docx
 python-dotenv
