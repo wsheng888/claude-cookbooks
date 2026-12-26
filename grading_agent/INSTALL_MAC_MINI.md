@@ -116,9 +116,13 @@ python app.py
 - **Address already in use：** 网页已经在另一个终端窗口里开着。
 - **Tailscale 出来一大堆说明：** 命令没有打全，多半是少了最后的 8001。从这里整行复制。
 - **网页说 The program did not answer：** 终端里的程序停了，重新启动。
-- **网页说 Add your ANTHROPIC_API_KEY：** 第三步没有做成。
+- **网页说 Add your ANTHROPIC_API_KEY：** 第三步没有做成。在 Ray Mini 的终端里按 Control + C 停掉程序，重新运行第三步那一行，开头是 cp，不是 cd。再运行 grep -c ANTHROPIC_API_KEY .env 检查，出来 1 就对了。列表里的 .venv 是 Python 环境，不是 .env。然后重新启动。
 - **讲义说 has almost no text：** 这份 PowerPoint 或 Word 里几乎没有文字，换成 PDF 上传。如果是 PDF，就把 Look at the pictures 打上勾。
 - **网页说 too much to look at in one step：** 选的讲义加起来页数太多。少选几讲，或者去掉 Look at the pictures 的勾。
+- **MacBook 上显示 Safari cannot open the page：** 先打开答疑网页，就是 ts.net 后面什么都不加的那个。答疑也打不开，就是 Tailscale 断了：看 MacBook 上的 Tailscale 是不是 Connected，再去 Mac mini 的管理员账户点 Connect 或 Reconnect。serve 那一行不用重新运行。
+- **答疑能开，出题打分打不开：** 去 Ray Mini 看 python app.py 的终端窗口还在不在，再在 Mac mini 上打开 127.0.0.1:8001 试试。
+- **Tailscale 老是断：** 它跟着登录的账户走，从管理员账户切换到 Ray Mini，它就会断。所以在 Ray Mini 里启动好网页以后，用 Control + Command + Q 锁屏，切换回管理员账户，看到 Connected，就让 Mac mini 停在那里。不要按 Shift + Command + Q，那是退出登录，网页会停掉。
+- **找不到花了多少钱：** 在考卷页面上面，那排按钮的下面有一行小字，Estimated cost so far。
 
 ## 要注意的事
 
