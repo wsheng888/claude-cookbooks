@@ -7,8 +7,10 @@ never changes the draft.
 2. **Check:** says for each requirement if it is met, partly met, missing, or cannot be seen in the files.
 3. **Changes:** a revision checklist with exact wording to find and replace. Python checks that each quoted
    passage is really in the draft and marks the ones that are not.
-4. **Literature:** searches the web for the closest works, says what is still new, and checks doubtful
-   references. Python marks every address that was not in the search results.
+4. **Literature:** searches the web, reads the closest papers, follows their related work, and says what
+   is still new. Python looks up every reference in Crossref or arXiv, and Claude searches for the ones
+   that are not there. Python also marks addresses that were not in the search results, and works that
+   Claude did not open.
 5. **Reviewers:** three simulated reviews from different points of view. They use the literature search.
 6. **Next version:** shows which points of the last review are fixed, partly fixed or open.
 
@@ -48,6 +50,9 @@ mini, in Chinese.
 - The literature search can miss work, and the ratings do not predict the real decision.
 - Claude is told to search only with general topic words, never with the title, sentences or results of
   the draft. The searches still say something about the topic. A search costs 1 cent, plus the tokens.
+  The titles of the references go to Crossref, and arXiv numbers to arXiv.
+- The literature step is the most expensive one. It has to finish once it has cost about 4 dollars. The
+  limits are at the top of `review.py`.
 - Everything is saved in `~/review-data`, outside this public repository.
 - The page has no login. To open it from your own devices, use
   `tailscale serve --bg --https=8444 8002`, and never make it public.
@@ -56,4 +61,5 @@ mini, in Chinese.
 
 - `app.py`, `page.html`: the web page
 - `review.py`: the questions to Claude
+- `literature.py`: looks up references and opens papers
 - `sources.py`: reads zip, LaTeX, Word, PDF and web pages

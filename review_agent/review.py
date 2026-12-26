@@ -2,18 +2,20 @@
 
 import base64
 import json
-import re
 from pathlib import Path
 from typing import Literal
 
 from anthropic import BadRequestError, transform_schema
+from literature import OPEN_PAPER, References, look_up, open_paper, same_address
 from pydantic import BaseModel
-from sources import MAX_PDF_BYTES, MAX_PDF_PAGES, Draft, pdf_text, squeeze
+from sources import MAX_PDF_BYTES, MAX_PDF_PAGES, Draft, Problem, pdf_text, squeeze
 
 MODEL = "claude-opus-5-6"
 PRICE_IN, PRICE_OUT = 4, 20  # US dollars per million tokens, to estimate the cost of a review
 PRICE_SEARCH = 0.01  # US dollars for one web search
-MAX_SEARCHES = 15
+MAX_SEARCHES = 30
+MAX_PAPERS = 10  # how many papers the literature step may read
+MAX_COST = 4.0  # US dollars. Above this, the literature step has to finish
 
 
 class Requirement(BaseModel):
@@ -132,25 +134,45 @@ CHECK = (
     + SAFE
 )
 
+LIST = (
+    """List every entry of the reference list or bibliography, in its order. If there is a .bib file,
+list only the entries that the text cites. Copy what the draft says, also when it looks wrong.
+- label: the number or key in the draft. first_author: only the family name.
+- year, venue, doi, arxiv: as given, or an empty string. arxiv: only the number, like 2401.01234.
+Leave out websites and software that are not papers, books or reports."""
+    + SAFE
+)
+
 SEARCH = (
-    """You are an expert who checks a draft against the literature before it is submitted. Search the web.
-- First search for the works closest to the main idea, above all from the last 12 months. Try other
-  words for the same idea. Then look at the works that the draft itself names as closest, and
-  compare what the draft says about them with what they really do.
-- Then check the references that look doubtful: the title, authors, year or venue seem wrong, or you
-  do not know the work. You cannot check all of them.
-- Drafts are not public yet. In a search, use general topic words and the titles of published works.
-  Never search for the draft's title, its sentences, its results or the names of its authors.
+    f"""You are an expert who checks a draft against the literature before it is submitted. Work like a
+careful colleague with a free afternoon: search, read, and follow what you find.
+1. Search for the works closest to the main idea, above all from the last 12 months. Use several
+   different wordings, also the words that neighboring fields use for the same idea.
+2. Open the closest papers with open_paper and read them, at least the three closest. Do not judge a
+   close work from its abstract. Look at what it really does, tests and claims.
+3. Follow the trail: search for the works that these papers call closest, and for newer works that
+   build on them. Go on until new searches bring nothing closer.
+4. Open the works that the draft itself names as closest, and compare what the draft says about them
+   with what they do. A cited work that is described too weakly is as dangerous as a missing one.
+5. <reference_lookup> compares every reference with Crossref or arXiv. Search the web for each one that
+   is not found, not looked up, or leads to another title. For the ones that were found, compare
+   authors, year and venue. Many conferences are not in Crossref, and a preprint often has another
+   year than the published paper, so these differences alone are not mistakes.
+You may search {MAX_SEARCHES} times and open {MAX_PAPERS} papers. Keep some searches for step 5.
+Drafts are not public yet. In a search, use general topic words and the titles of published works.
+Never search for the draft's title, its sentences, its results or the names of its authors.
+
+Then answer:
 - summary: 2 to 4 plain sentences: how new the draft looks, and what is most dangerous for it.
-- works: the 4 to 10 works that matter most, most dangerous first. overlap: what it already does that
-  the draft also claims. difference: what is still new in the draft, or say that nothing is. advice:
-  what the author should add or rewrite, and where.
+- works: the 4 to 12 works that matter most, most dangerous first. overlap: what it already does that
+  the draft also claims, with the section where you read it. difference: what is still new in the
+  draft, or say that nothing is. advice: what the author should add or rewrite, and where.
 - If a work turns out to be an earlier version of this draft by the same authors, say so in advice.
-- doubtful_references: only references with a concrete problem that you found. A reference that you
-  could not find is not proof that it does not exist: say that you could not find it.
+- doubtful_references: only references with a concrete problem. That you could not find a reference
+  is not proof that it does not exist: say that you could not find it.
 - not_checked: what you did not check, in one sentence.
-Give only works that you saw in the search results, with the address from the results. Never give a
-work or a detail from memory. Say when you saw only an abstract or a short extract."""
+Give only works that you saw in the search results or in <reference_lookup>, with the address from
+there. Never give a work or a detail from memory."""
     + SAFE
 )
 
@@ -269,24 +291,34 @@ def ask(client, system: str, content: list[dict], result_type, spent: list[float
     return response.parsed_output
 
 
-def search(client, content: list[dict], spent: list[float]) -> dict:
-    """Let Claude search the web, and mark every address that was not in the search results."""
-    messages = [{"role": "user", "content": content}]
-    found, left = set(), MAX_SEARCHES
-    for _ in range(8):
-        tool = {
+def search(client, draft: Draft, content: list[dict], spent: list[float]) -> dict:
+    """Let Claude search and read, then mark what it did not see and which papers it opened."""
+    listed = [
+        text_block("draft", draft.text or draft.raw),
+        {"type": "text", "text": "List the references."},
+    ]
+    lookup = look_up(ask(client, LIST, listed, References, spent).references)
+    known = {same_address(r["register"]["url"]) for r in lookup if "register" in r}
+    content = [*content, text_block("reference_lookup", json.dumps(lookup, ensure_ascii=False))]
+    messages: list[dict] = [{"role": "user", "content": content}]
+    opened, searched, waiting = set(), False, False
+    for _ in range(60):
+        web = {
             "type": "web_search_20260318",
             "name": "web_search",
-            "max_uses": max(left, 1),
+            "max_uses": MAX_SEARCHES,  # counts the earlier rounds too
             "allowed_callers": ["direct"],
         }
+        finish = sum(spent) > MAX_COST and not waiting
         try:
             with client.messages.stream(
                 model=MODEL,
                 max_tokens=64000,
                 system=SEARCH,
                 messages=messages,
-                tools=[tool],
+                tools=[web, OPEN_PAPER],
+                tool_choice={"type": "none" if finish else "auto"},
+                cache_control={"type": "ephemeral"},  # every round reads the earlier ones again
                 output_config={
                     "format": {"type": "json_schema", "schema": transform_schema(Literature)}
                 },
@@ -301,32 +333,52 @@ def search(client, content: list[dict], spent: list[float]) -> dict:
         spent.append(cost(response.usage))
         for block in response.content:
             if block.type == "web_search_tool_result" and isinstance(block.content, list):
-                found |= {same_address(r.url) for r in block.content}
-        if response.stop_reason != "pause_turn":
+                searched = True
+                known |= {same_address(r.url) for r in block.content}
+        if response.stop_reason not in ("pause_turn", "tool_use"):
             break
-        # A long search stops in between. Sending the answer back lets Claude go on.
-        if response.usage.server_tool_use:
-            left -= response.usage.server_tool_use.web_search_requests
+        # A long search stops in between. Sending the answer back lets Claude go on. A search that
+        # has not run yet runs then, so the tools must stay on for that round.
+        started = {b.id for b in response.content if b.type == "server_tool_use"}
+        waiting = bool(started - {getattr(b, "tool_use_id", "") for b in response.content})
         messages.append({"role": "assistant", "content": response.content})
+        results = []
+        for block in response.content:
+            if block.type == "tool_use":
+                url, wrong = str(block.input.get("url", "")), False
+                try:
+                    if len(opened) >= MAX_PAPERS:
+                        raise Problem("You have opened enough papers. Finish with what you have.")
+                    if same_address(url) in opened:
+                        raise Problem("You have already opened this paper.")
+                    text = open_paper(url, known)
+                    opened.add(same_address(url))
+                except Problem as error:
+                    text, wrong = str(error), True
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": text,
+                        "is_error": wrong,
+                    }
+                )
+        if results:
+            messages.append({"role": "user", "content": results})
     texts = [b.text for b in response.content if b.type == "text"]
     if response.stop_reason != "end_turn" or not texts:
         raise RuntimeError(f"The search gave no usable answer ({response.stop_reason})")
-    if not found:
+    if not searched:
         raise RuntimeError("The web search found nothing, so the literature was not checked.")
     result = Literature.model_validate_json(texts[-1]).model_dump()  # earlier texts are remarks
     for n, item in enumerate(result["works"], 1):
         item["id"] = f"L{n}"
+        item["read"] = same_address(item["url"]) in opened
     for item in (*result["works"], *result["doubtful_references"]):
-        item["seen"] = same_address(item["url"]) in found
+        item["seen"] = same_address(item["url"]) in known
+    good = sum(r["status"] == "found" for r in lookup)
+    result["lookup"] = f"{good} of {len(lookup)} references were found in Crossref or arXiv."
     return result
-
-
-def same_address(url: str) -> str:
-    """The same arXiv paper has several addresses, so compare only its number."""
-    paper = re.search(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})", url)
-    if paper:
-        return f"arxiv {paper[1]}"
-    return re.sub(r"^https?://(www\.)?", "", url.strip()).split("#")[0].rstrip("/").lower()
 
 
 def text_block(name: str, text: str) -> dict:
@@ -385,8 +437,7 @@ def run_step(
 
     if step == "literature":
         blocks.append({"type": "text", "text": f"{about} Check it against the literature."})
-        blocks[-1]["cache_control"] = {"type": "ephemeral"}  # a long search reads it several times
-        return search(client, blocks, spent)
+        return search(client, draft, blocks, spent)
     if literature and step not in ("checks", "progress"):
         known = {k: literature[k] for k in ("summary", "works", "doubtful_references")}
         blocks.append(text_block("literature", json.dumps(known, ensure_ascii=False)))
@@ -494,7 +545,8 @@ def to_markdown(job: dict, number: int, review: dict, done: list[str]) -> str:
     if literature:
         out += ["", "## Literature", "", literature["summary"]]
         for w in literature["works"]:
-            note = "" if w["seen"] else " (address not in the search results, check it)"
+            note = " (Claude read the text)" if w["read"] else " (only a short extract was seen)"
+            note = note if w["seen"] else " (address not in the search results, check it)"
             out += ["", f"### {w['id']}: {w['title']} ({w['authors_year']})", ""]
             out += [f"{w['url']}{note}", "", f"In the draft: {w['in_draft']}", ""]
             out += [f"Overlap: {w['overlap']}", "", f"Still new: {w['difference']}"]
@@ -505,7 +557,7 @@ def to_markdown(job: dict, number: int, review: dict, done: list[str]) -> str:
                 f"- {d['reference']}: {d['problem']} {d['url']}"
                 for d in literature["doubtful_references"]
             ]
-        out += ["", f"Not checked: {literature['not_checked']}"]
+        out += ["", f"{literature['lookup']} Not checked: {literature['not_checked']}"]
     if review.get("checks"):
         out += ["", "## Requirements"]
         for status, name in names.items():
