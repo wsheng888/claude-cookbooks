@@ -99,7 +99,32 @@ PowerPoint 的讲义，先打开，用 File 里的 Export 存成 PDF，再上传
 - 每次作业，同一个学生要用同样的名字或代号，总排名才对得上。
 - Word 文件要先存成 PDF。每个学生的文件加起来不要超过 20 MB。
 
+## 自动启动，只设一次
+
+设好以后，每次登录 Ray Mini，三个网页都会自己启动，不用再敲 python app.py。哪个网页停了，它会自己重新开。
+
+1. 在 Ray Mini 里打开 GitHub Desktop，在 claude-cookbooks 里点 Fetch origin，再点 Pull origin。
+2. 在终端运行下面这一行：
+
+```bash
+bash ~/Documents/GitHub/claude-cookbooks/mac_mini/autostart.sh
+```
+
+3. 会打开一个新的终端窗口，第一行是 Keep this window open。如果问能不能访问 Documents，点 Allow。
+4. 关掉原来那三个运行 python app.py 的窗口。几秒钟以后，新窗口就会接过去。这个新窗口不要关。
+5. 切换到管理员账户，在 Tailscale 的设置里，确认登录时自动启动的那一项打开了。
+
+成功的标志：新窗口里三个网页都显示 starting on，MacBook 上三个按钮都能打开。
+
+**Mac mini 重启以后要做的：** 先登录 Ray Mini，等那个终端窗口出来。再按 Control + Command + Q 锁屏，切换到管理员账户，看到 Tailscale 是 Connected，就停在那里。
+
+**程序更新以后：** 点完 Pull origin，关掉那个终端窗口，再运行一次上面那一行。
+
+**不想要了：** 在那一行的最后加一个空格和 off，再运行一次。
+
 ## 以后每次用
+
+设好了自动启动，就不用做这一步。
 
 ```bash
 cd ~/Documents/GitHub/claude-cookbooks/grading_agent
