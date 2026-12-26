@@ -68,13 +68,16 @@ python app.py
 - **No module named：** 没有运行 source .venv/bin/activate，或者第二步没装完。
 - **Address already in use：** 评审网页已经在另一个终端窗口里开着。
 - **网页说 Part of the review is missing：** 点 Finish the review，它只补没做完的部分。
+- **网页说 Web search is off：** 到 platform.claude.com/settings/capabilities 打开 web search，再点 Finish the review。
 - **网页说 Add your ANTHROPIC_API_KEY：** 第二步最后一行没有做成。
 
 ## 要注意的事
 
 - 只传自己的稿子，或者学生同意传的稿子。别人请你评审的论文和 proposal 不要传，NSF 和很多会议不允许。
 - 先看一下会议、NSF 和学校对用 AI 工具有什么规定，有的要求写明。
-- 模拟评审不能查文献，也不代表真的结果。新不新，要自己查。
+- 它会上网查最接近的论文，也会查可疑的参考文献，但是可能有漏的。新不新，自己也要再查一下。
+- 上网查的时候，要求它只用一般的主题词，不用稿子的题目、原句和结果。
+- 模拟评审不代表真的结果。
 - 每次评审的估计费用显示在网页上，准确的数字在 platform.claude.com 的 Usage 或 Cost 页面。
 - 稿子和结果存在 Ray Mini 的个人目录下的 review-data 文件夹，不在 GitHub 的文件夹里。
 - 网页没有登录这一步，只给自己用，不要公开。学生的稿子由你来传。

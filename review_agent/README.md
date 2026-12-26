@@ -7,8 +7,10 @@ never changes the draft.
 2. **Check:** says for each requirement if it is met, partly met, missing, or cannot be seen in the files.
 3. **Changes:** a revision checklist with exact wording to find and replace. Python checks that each quoted
    passage is really in the draft and marks the ones that are not.
-4. **Reviewers:** three simulated reviews from different points of view.
-5. **Next version:** shows which points of the last review are fixed, partly fixed or open.
+4. **Literature:** searches the web for the closest works, says what is still new, and checks doubtful
+   references. Python marks every address that was not in the search results.
+5. **Reviewers:** three simulated reviews from different points of view. They use the literature search.
+6. **Next version:** shows which points of the last review are fixed, partly fixed or open.
 
 Page count and page size come from the PDF itself, not from the model.
 
@@ -43,7 +45,9 @@ mini, in Chinese.
   agreement. Never upload papers or proposals that you were asked to review: many venues and
   NSF forbid it.
 - Check the rules of the venue and the university on using AI tools, and on saying that you did.
-- The reviewers cannot search the literature, and their ratings do not predict the real decision.
+- The literature search can miss work, and the ratings do not predict the real decision.
+- Claude is told to search only with general topic words, never with the title, sentences or results of
+  the draft. The searches still say something about the topic. A search costs 1 cent, plus the tokens.
 - Everything is saved in `~/review-data`, outside this public repository.
 - The page has no login. To open it from your own devices, use
   `tailscale serve --bg --https=8444 8002`, and never make it public.

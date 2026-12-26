@@ -153,9 +153,13 @@ function results() {
       if (c.find) div.append(el("div", { class: "row", style: "align-items:center" }, el("b", {}, "Find"), copy(c.find), c.exact ? "" : el("span", { class: "tag partly" }, "⚠ Not an exact match. Look for similar wording.")), el("div", { class: "pass" }, c.find), el("div", { class: "row", style: "align-items:center" }, el("b", {}, "Replace with"), copy(c.replace)), el("div", { class: "pass" }, c.replace || "(delete this passage)"));
       return div; })));
   }
+  const lit = r.literature, link = x => /^https?:\/\//.test(x.url) ? [el("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, x.url), x.seen ? "" : el("span", { class: "tag partly" }, " ⚠ Not in the search results. Check it.")] : null;
+  if (lit) out.push(el("section", {}, el("h2", {}, "Literature"), el("p", { class: "soft" }, "Found by a web search. It can miss work, so also search yourself."), el("p", {}, lit.summary),
+    lit.works.map(w => el("div", { class: "change" }, el("div", { class: "head" }, el("b", {}, `${w.title} (${w.authors_year})`), tag(w.in_draft === "cited and described well" ? "met" : w.in_draft === "not cited" ? "missing" : "partly", w.in_draft)), el("p", { class: "soft" }, link(w)), el("p", {}, el("b", {}, "Overlap: "), w.overlap), el("p", {}, el("b", {}, "Still new: "), w.difference), el("p", {}, w.advice))),
+    lit.doubtful_references.length ? [el("h3", {}, "References to check"), el("ul", {}, lit.doubtful_references.map(d => el("li", {}, `${d.reference}: ${d.problem} `, link(d))))] : null, el("p", { class: "soft" }, `Not checked: ${lit.not_checked}`)));
   if (r.checks) out.push(el("section", {}, el("h2", {}, "Requirements"), el("div", { class: "scroll" }, el("table", {}, ["missing", "partly", "unknown", "met"].flatMap(k => r.checks.filter(c => c.status === k)).map(c => el("tr", {}, el("td", {}, tag(c.status)), el("td", {}, `${c.requirement} (${c.level})`, el("div", { class: "soft" }, [c.where, c.explanation].filter(Boolean).join(": ")))))))));
   const people = [1, 2, 3].map(n => [n, r["reviewer" + n]]).filter(([, p]) => p);
-  if (people.length) out.push(el("section", {}, el("h2", {}, "Simulated reviewers"), el("p", { class: "soft" }, "These are written by Claude to help you prepare. They do not predict the real decision, and they cannot check the literature."),
+  if (people.length) out.push(el("section", {}, el("h2", {}, "Simulated reviewers"), el("p", { class: "soft" }, "These are written by Claude to help you prepare. They do not predict the real decision. What they know about new work comes from the literature search."),
     people.map(([n, p]) => el("div", { class: "reviewer" }, el("b", {}, `Reviewer ${n}: ${p.recommendation}`), el("p", { class: "soft" }, p.role), el("p", {}, p.summary), [["Strengths", p.strengths], ["Weaknesses", p.weaknesses], ["Questions", p.questions]].map(([t, xs]) => xs.length ? [el("b", {}, t), el("ul", {}, xs.map(x => el("li", {}, x)))] : null)))));
   return out;
 }

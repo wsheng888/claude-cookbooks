@@ -118,7 +118,7 @@ def forget_checks(folder: Path) -> None:
 
 
 def needed_steps(folder: Path, number: int) -> list[str]:
-    steps = ["changes", "reviewer1", "reviewer2", "reviewer3"]
+    steps = ["literature", "changes", "reviewer1", "reviewer2", "reviewer3"]
     if (read_json(folder / "checklist.json") or {}).get("requirements"):
         steps.insert(0, "checks")
     if any(n < number for n in version_numbers(folder)):
@@ -149,10 +149,11 @@ def review_version(folder: Path, number: int, state: dict) -> None:
     def step(name: str) -> None:
         spent: list[float] = []
         try:
+            known = read_json(place / "review.json", {}).get("literature")
             result = (
                 []
                 if name == "progress" and not earlier
-                else run_step(name, client, job, draft, checklist, examples, earlier, spent)
+                else run_step(name, client, job, draft, checklist, examples, earlier, known, spent)
             )
         finally:
             with lock:
@@ -165,15 +166,23 @@ def review_version(folder: Path, number: int, state: dict) -> None:
             write_json(place / "review.json", review)
             state["done"] = [*state["done"], STEPS[name]]
 
+    # The literature search goes first, because the editor and the reviewers use what it finds.
     # Reviewer 1 goes before the other two, so they can use what it put in the cache.
-    first = [s for s in todo if s not in ("reviewer2", "reviewer3")]
+    last = ("reviewer2", "reviewer3")
+    search = [s for s in todo if s == "literature"]
+    first = [s for s in todo if s not in (*last, "literature")]
     errors = []
-    for group in (first, [s for s in todo if s not in first]):
+    for group in (search, first, [s for s in todo if s in last]):
+        if not group:
+            continue
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs = [pool.submit(step, s) for s in group]
-        errors += [str(e) for j in jobs if (e := j.exception())]
-        if errors:
-            raise Problem(f"Part of the review is missing: {errors[0]} Click Finish the review.")
+        failed = [str(e) for j in jobs if (e := j.exception())]
+        errors += failed
+        if failed and group != search:  # without a search, the rest is still useful
+            raise Problem(f"Part of the review is missing: {failed[0]} Click Finish the review.")
+    if errors:
+        raise Problem(f"Part of the review is missing: {errors[0]} Click Finish the review.")
 
 
 def new_version(folder: Path) -> int:

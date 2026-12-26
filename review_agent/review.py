@@ -2,14 +2,18 @@
 
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Literal
 
+from anthropic import BadRequestError, transform_schema
 from pydantic import BaseModel
 from sources import MAX_PDF_BYTES, MAX_PDF_PAGES, Draft, pdf_text, squeeze
 
 MODEL = "claude-opus-5-6"
 PRICE_IN, PRICE_OUT = 4, 20  # US dollars per million tokens, to estimate the cost of a review
+PRICE_SEARCH = 0.01  # US dollars for one web search
+MAX_SEARCHES = 15
 
 
 class Requirement(BaseModel):
@@ -63,6 +67,29 @@ class Reviewer(BaseModel):
     questions: list[str]
 
 
+class Work(BaseModel):
+    title: str
+    authors_year: str
+    url: str
+    in_draft: Literal["cited and described well", "cited but not described well", "not cited"]
+    overlap: str
+    difference: str
+    advice: str
+
+
+class DoubtfulReference(BaseModel):
+    reference: str
+    problem: str
+    url: str
+
+
+class Literature(BaseModel):
+    summary: str
+    works: list[Work]
+    doubtful_references: list[DoubtfulReference]
+    not_checked: str
+
+
 class Progress(BaseModel):
     id: str
     status: Literal["fixed", "partly", "open"]
@@ -105,6 +132,48 @@ CHECK = (
     + SAFE
 )
 
+SEARCH = (
+    """You are an expert who checks a draft against the literature before it is submitted. Search the web.
+- First search for the works closest to the main idea, above all from the last 12 months. Try other
+  words for the same idea. Then look at the works that the draft itself names as closest, and
+  compare what the draft says about them with what they really do.
+- Then check the references that look doubtful: the title, authors, year or venue seem wrong, or you
+  do not know the work. You cannot check all of them.
+- Drafts are not public yet. In a search, use general topic words and the titles of published works.
+  Never search for the draft's title, its sentences, its results or the names of its authors.
+- summary: 2 to 4 plain sentences: how new the draft looks, and what is most dangerous for it.
+- works: the 4 to 10 works that matter most, most dangerous first. overlap: what it already does that
+  the draft also claims. difference: what is still new in the draft, or say that nothing is. advice:
+  what the author should add or rewrite, and where.
+- If a work turns out to be an earlier version of this draft by the same authors, say so in advice.
+- doubtful_references: only references with a concrete problem that you found. A reference that you
+  could not find is not proof that it does not exist: say that you could not find it.
+- not_checked: what you did not check, in one sentence.
+Give only works that you saw in the search results, with the address from the results. Never give a
+work or a detail from memory. Say when you saw only an abstract or a short extract."""
+    + SAFE
+)
+
+# Used by the editor and by the reviewers.
+LOOK = """
+Before you write, go through these questions, and use what you find:
+- Do the numbers agree between the abstract, the text, the tables and the figures? Calculate the
+  percentages, differences and totals again from the tables.
+- Does each claim in the title, abstract and conclusion follow from the results, at that strength?
+- Does a baseline, or the method with a part removed, do better than the proposed method on some
+  measure? Does the draft say so openly and explain why the method is still useful?
+- Is the comparison fair: the same tuning, time, data and human help for every method, and the
+  strongest baseline in every experiment, also on the real system?
+- How many independent runs are there? Do ranges overlap? Are repeated tests of one trained or
+  prepared system presented as independent evidence?
+- Is a good result partly built into how the measure is defined?
+- What work or cost is left out, such as preparation by hand, and what could another explanation be?
+- Could someone else repeat it: versions, prompts, settings, order of experiments, who judged success?
+- Is the title broader than what was tested? Are limits that the tables show also discussed?
+- Does one thing have two names? Can every figure be read at its printed size?
+For a proposal, ask the same about the plan: is each aim tested, by what measure, against what?
+Leave out questions that do not fit. Report only real problems, not the questions."""
+
 EDIT = (
     """You are an experienced advisor who reviews a draft before it is submitted. You suggest changes,
 the author makes them.
@@ -119,7 +188,10 @@ the author makes them.
 - replace: the new wording for exactly that passage, in the author's voice. Empty if find is empty.
 - advice: what to do when it is more than a change of wording, otherwise an empty string.
 Never invent results, numbers, references, names or facts. Where the author has to supply something,
-write [FILL IN: what is needed]. If you suspect a mistake but cannot be sure, say so."""
+write [FILL IN: what is needed]. If you suspect a mistake but cannot be sure, say so.
+<literature>, if it is there, comes from a web search. Use it for changes to the related work and to
+claims of novelty. It may be incomplete."""
+    + LOOK
     + SAFE
 )
 
@@ -132,7 +204,9 @@ examples are given, compare the level of the draft with them.
   Otherwise accept, weak accept, weak reject or reject. Add one short reason.
 - weaknesses: most serious first, each with the place in the draft.
 - questions: what you would ask the author.
-You cannot search the literature. If something may not be new, say that the author should check it."""
+<literature>, if it is there, comes from a web search and may be incomplete. Judge novelty with it. If
+it is not there and something may not be new, say that the author should check it."""
+    + LOOK
     + SAFE
 )
 
@@ -161,6 +235,7 @@ PANELS = {
     ],
 }
 STEPS = {
+    "literature": "Searching the literature",
     "checks": "Checking the requirements",
     "changes": "Looking for changes",
     "reviewer1": "Reviewer 1",
@@ -168,6 +243,14 @@ STEPS = {
     "reviewer3": "Reviewer 3",
     "progress": "Comparing with the last version",
 }
+
+
+def cost(use) -> float:
+    # Writing to the cache costs 1.25 times the input price. Reading from it costs a tenth.
+    tokens = use.input_tokens + 1.25 * (use.cache_creation_input_tokens or 0)
+    tokens += 0.1 * (use.cache_read_input_tokens or 0)
+    searches = use.server_tool_use.web_search_requests if use.server_tool_use else 0
+    return (tokens * PRICE_IN + use.output_tokens * PRICE_OUT) / 1_000_000 + searches * PRICE_SEARCH
 
 
 def ask(client, system: str, content: list[dict], result_type, spent: list[float]):
@@ -180,14 +263,70 @@ def ask(client, system: str, content: list[dict], result_type, spent: list[float
         output_format=result_type,
     ) as stream:
         response = stream.get_final_message()
-    use = response.usage
-    # Writing to the cache costs 1.25 times the input price. Reading from it costs a tenth.
-    tokens = use.input_tokens + 1.25 * (use.cache_creation_input_tokens or 0)
-    tokens += 0.1 * (use.cache_read_input_tokens or 0)
-    spent.append((tokens * PRICE_IN + use.output_tokens * PRICE_OUT) / 1_000_000)
+    spent.append(cost(response.usage))
     if response.parsed_output is None:
         raise RuntimeError(f"Claude gave no usable answer (stop reason: {response.stop_reason})")
     return response.parsed_output
+
+
+def search(client, content: list[dict], spent: list[float]) -> dict:
+    """Let Claude search the web, and mark every address that was not in the search results."""
+    messages = [{"role": "user", "content": content}]
+    found, left = set(), MAX_SEARCHES
+    for _ in range(8):
+        tool = {
+            "type": "web_search_20260318",
+            "name": "web_search",
+            "max_uses": max(left, 1),
+            "allowed_callers": ["direct"],
+        }
+        try:
+            with client.messages.stream(
+                model=MODEL,
+                max_tokens=64000,
+                system=SEARCH,
+                messages=messages,
+                tools=[tool],
+                output_config={
+                    "format": {"type": "json_schema", "schema": transform_schema(Literature)}
+                },
+            ) as stream:
+                response = stream.get_final_message()
+        except BadRequestError as error:
+            if "web search" in str(error).lower():
+                raise RuntimeError(
+                    "Web search is off. Turn it on at platform.claude.com/settings/capabilities."
+                ) from None
+            raise
+        spent.append(cost(response.usage))
+        for block in response.content:
+            if block.type == "web_search_tool_result" and isinstance(block.content, list):
+                found |= {same_address(r.url) for r in block.content}
+        if response.stop_reason != "pause_turn":
+            break
+        # A long search stops in between. Sending the answer back lets Claude go on.
+        if response.usage.server_tool_use:
+            left -= response.usage.server_tool_use.web_search_requests
+        messages.append({"role": "assistant", "content": response.content})
+    texts = [b.text for b in response.content if b.type == "text"]
+    if response.stop_reason != "end_turn" or not texts:
+        raise RuntimeError(f"The search gave no usable answer ({response.stop_reason})")
+    if not found:
+        raise RuntimeError("The web search found nothing, so the literature was not checked.")
+    result = Literature.model_validate_json(texts[-1]).model_dump()  # earlier texts are remarks
+    for n, item in enumerate(result["works"], 1):
+        item["id"] = f"L{n}"
+    for item in (*result["works"], *result["doubtful_references"]):
+        item["seen"] = same_address(item["url"]) in found
+    return result
+
+
+def same_address(url: str) -> str:
+    """The same arXiv paper has several addresses, so compare only its number."""
+    paper = re.search(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})", url)
+    if paper:
+        return f"arxiv {paper[1]}"
+    return re.sub(r"^https?://(www\.)?", "", url.strip()).split("#")[0].rstrip("/").lower()
 
 
 def text_block(name: str, text: str) -> dict:
@@ -235,12 +374,22 @@ def draft_blocks(draft: Draft) -> list[dict]:
     return blocks
 
 
-def run_step(step: str, client, job: dict, draft: Draft, checklist, examples, earlier, spent):
+def run_step(
+    step: str, client, job: dict, draft: Draft, checklist, examples, earlier, literature, spent
+):
     """Run one step of the review and return plain data to save."""
     about = f"This is a {job['kind'].lower()} for {job['target']}."
     blocks = draft_blocks(draft)
     rules = (checklist or {}).get("requirements", [])
     criteria = (checklist or {}).get("review_criteria", [])
+
+    if step == "literature":
+        blocks.append({"type": "text", "text": f"{about} Check it against the literature."})
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}  # a long search reads it several times
+        return search(client, blocks, spent)
+    if literature and step not in ("checks", "progress"):
+        known = {k: literature[k] for k in ("summary", "works", "doubtful_references")}
+        blocks.append(text_block("literature", json.dumps(known, ensure_ascii=False)))
 
     if step == "checks":
         blocks += [text_block("checklist", json.dumps(rules)), {"type": "text", "text": about}]
@@ -306,6 +455,16 @@ def open_points(review: dict) -> list[dict]:
         }
         for c in review.get("changes", {}).get("changes", [])
     ]
+    points += [
+        {
+            "id": w["id"],
+            "title": f"Related work: {w['title']}",
+            "problem": f"{w['in_draft']}. {w['overlap']}",
+            "suggestion": w["advice"],
+        }
+        for w in review.get("literature", {}).get("works", [])
+        if w["in_draft"] != "cited and described well"
+    ]
     return points
 
 
@@ -331,6 +490,22 @@ def to_markdown(job: dict, number: int, review: dict, done: list[str]) -> str:
                 note = "" if c["exact"] else " (not an exact match, look for similar wording)"
                 out += ["", f"Find{note}:", "", "````text", c["find"], "````"]
                 out += ["", "Replace with:", "", "````text", c["replace"], "````"]
+    literature = review.get("literature")
+    if literature:
+        out += ["", "## Literature", "", literature["summary"]]
+        for w in literature["works"]:
+            note = "" if w["seen"] else " (address not in the search results, check it)"
+            out += ["", f"### {w['id']}: {w['title']} ({w['authors_year']})", ""]
+            out += [f"{w['url']}{note}", "", f"In the draft: {w['in_draft']}", ""]
+            out += [f"Overlap: {w['overlap']}", "", f"Still new: {w['difference']}"]
+            out += ["", w["advice"]]
+        if literature["doubtful_references"]:
+            out += ["", "### References to check", ""]
+            out += [
+                f"- {d['reference']}: {d['problem']} {d['url']}"
+                for d in literature["doubtful_references"]
+            ]
+        out += ["", f"Not checked: {literature['not_checked']}"]
     if review.get("checks"):
         out += ["", "## Requirements"]
         for status, name in names.items():
